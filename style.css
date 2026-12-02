@@ -341,3 +341,8 @@ th[data-ordenar].ordenado.ordenado-asc::after{transform:rotate(180deg);}
   .modal-box.modal-compacto{max-width:420px;max-height:88vh;width:100%;height:auto;border-radius:16px;margin:auto;}
   .toast{left:16px;right:16px;bottom:16px;max-width:none;}
 }
+
+/* Contador de contatos (atividades registradas) no canto do card do funil. */
+.kanban-col-body .kanban-card{position:relative;}
+.kanban-card .kcard-contatos{position:absolute;top:8px;right:8px;min-width:20px;height:20px;padding:0 6px;border-radius:6px;background:var(--dourado);color:#111;font-family:var(--mono);font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;}
+.kanban-card:has(.kcard-contatos) .kcard-nome{padding-right:30px;}

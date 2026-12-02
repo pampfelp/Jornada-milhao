@@ -6,7 +6,7 @@ import { db, auth, firebaseApp, APPS_SCRIPT_PROXY_URL } from "./firebase-init.js
 import { getMessaging, getToken, isSupported } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-messaging.js";
 import {
   collection, addDoc, updateDoc, deleteDoc, doc, setDoc, getDocs, getDocsFromServer,
-  onSnapshot, query, orderBy, serverTimestamp, Timestamp, runTransaction
+  onSnapshot, query, orderBy, serverTimestamp, Timestamp, runTransaction, writeBatch, increment
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import {
   AUTH, PAPEIS, SENHA_PRIMEIRO_ACESSO, iniciarAuth, mensagemErroAuth, podeVer, isAdmin, papelAtual, AREAS_CONCEDIVEIS, areasDoPapel, sessaoLiberada,
@@ -265,6 +265,26 @@ function renderBadgeSla(dataEntrouEtapa, etapaCfg) {
   if (!sla) return "";
   const valor = sla.decorrido < 1 ? "<1" : String(Math.floor(sla.decorrido));
   return `<span class="sla-badge sla-${sla.cor}">${valor}${sla.unidade}</span>`;
+}
+
+// Atividade registrada (conversa, ligação) zera o prazo sem apagar a data
+// real de entrada na etapa: o prazo conta do mais recente dos dois.
+function inicioPrazo(c) {
+  const ms = (t) => (t?.toMillis ? t.toMillis() : 0);
+  return ms(c.ultimaAtividadeEm) > ms(c.dataEntrouEtapa) ? c.ultimaAtividadeEm : c.dataEntrouEtapa;
+}
+
+// Nos 3 funis, o card tocado por último (atividade ou criação) fica no topo
+// da coluna. createdAt pendente (card recém-criado, ainda sem resposta do
+// servidor) conta como agora.
+function ordenarPorUltimoToque(cards) {
+  const toque = (c) => (c.ultimaAtividadeEm?.toMillis?.() || 0) || (c.createdAt ? c.createdAt.toMillis?.() || 0 : Date.now());
+  return cards.slice().sort((a, b) => toque(b) - toque(a));
+}
+
+function renderContadorContatos(c) {
+  const n = c.qtdAtividades || 0;
+  return n ? `<span class="kcard-contatos" title="${n} contato(s) registrado(s)">${n}</span>` : "";
 }
 
 function mostrarToast(msg, tipo) {
@@ -1107,7 +1127,7 @@ function filtrarCardsFunil(cards, funil, etapasRaw, textoDoCard) {
  */
 function kpisFunil(cards, etapasRaw, extras) {
   const atrasados = cards.filter((c) => {
-    const sla = calcularStatusSla(c.dataEntrouEtapa, etapasRaw.find((e) => e.id === c.etapa));
+    const sla = calcularStatusSla(inicioPrazo(c), etapasRaw.find((e) => e.id === c.etapa));
     return sla && sla.cor === "vermelho";
   }).length;
   return [...extras, { tag: "Atrasados", num: String(atrasados), sub: "no vermelho do SLA" }]
@@ -1127,7 +1147,7 @@ function ordenarLinhasFunil(cards, funil, etapasRaw) {
   // "—"). Ele vai pro fim nas DUAS direções: sem isso, o primeiro clique em
   // SLA, que deveria trazer o mais atrasado, traria justamente as linhas que
   // não têm atraso pra mostrar.
-  const semDado = (c) => campo === "sla" && !(c.dataEntrouEtapa?.toDate ? c.dataEntrouEtapa.toDate() : null);
+  const semDado = (c) => campo === "sla" && !(inicioPrazo(c)?.toDate ? inicioPrazo(c).toDate() : null);
   const chave = (c) => {
     if (campo === "cliente") return normalizarBusca(c.clienteNome || "");
     if (campo === "etapa") {
@@ -1140,7 +1160,7 @@ function ordenarLinhasFunil(cards, funil, etapasRaw) {
       // Tempo PARADO na etapa, não a data de entrada. Assim "maior primeiro"
       // (que é o primeiro clique) quer dizer "mais atrasado primeiro", que é
       // o que se espera de uma coluna de SLA.
-      const d = c.dataEntrouEtapa.toDate ? c.dataEntrouEtapa.toDate() : new Date(c.dataEntrouEtapa);
+      const d = inicioPrazo(c).toDate ? inicioPrazo(c).toDate() : new Date(inicioPrazo(c));
       return Date.now() - d.getTime();
     }
     return criadoEm(c);
@@ -1183,7 +1203,7 @@ function renderListaFunil(funil, cards, etapasRaw, getEtapaFn, detalheFn) {
       <td>${esc(c.clienteNome || "—")}${c.nivelInteresse ? ` <span class="kcard-nivel" title="${esc(labelNivelInteresse(c.nivelInteresse))}">${c.nivelInteresse}</span>` : ""}${c.formCompleto ? ` <span class="kcard-tag-yay" title="Respondeu o formulário YayForms até o fim">Yay completo</span>` : ""}${c.tallyResponseId ? ` <span class="kcard-tag-yay kcard-tag-tally" title="Respondeu o formulário do Tally até o fim">Tally completo</span>` : ""}</td>
       <td>${etapaSelecionavel(funil, c.id, getEtapaFn(c), etapasRaw)}</td>
       <td>${detalheFn(c)}</td>
-      <td>${renderBadgeSla(c.dataEntrouEtapa, etapaCfg) || "—"}</td>
+      <td>${renderBadgeSla(inicioPrazo(c), etapaCfg) || "—"}</td>
       <td>${fmtData(dataLocalDeTimestamp(c.createdAt))}</td>
     </tr>`;
   }).join("") : `<tr><td colspan="5"><div class="empty">Nenhum card nesse recorte.</div></td></tr>`;
@@ -1299,12 +1319,12 @@ function onCardClick(funil, cardId) {
 
 function renderCardAgendamento(a) {
   const etapaCfg = STATE.etapasAgendamento.find((e) => e.id === a.etapa);
-  return `
+  return `${renderContadorContatos(a)}
     <div class="kcard-nome">${esc(a.clienteNome)}${a.nivelInteresse ? ` <span class="kcard-nivel" title="${esc(labelNivelInteresse(a.nivelInteresse))}">${a.nivelInteresse}</span>` : ""}${a.formCompleto ? ` <span class="kcard-tag-yay" title="Respondeu o formulário YayForms até o fim">Yay completo</span>` : ""}${a.tallyResponseId ? ` <span class="kcard-tag-yay kcard-tag-tally" title="Respondeu o formulário do Tally até o fim">Tally completo</span>` : ""}</div>
     <div class="kcard-sub">${esc(a.telefone || "")}</div>
     <div class="kcard-foot">
       <span class="kcard-prazo">${a.data ? `${fmtData(a.data)} ${esc(a.hora || "")}` : ""}</span>
-      ${renderBadgeSla(a.dataEntrouEtapa, etapaCfg)}
+      ${renderBadgeSla(inicioPrazo(a), etapaCfg)}
     </div>
     ${a.motivoPerda ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(a.motivoPerda)}</div>` : ""}
   `;
@@ -1317,7 +1337,7 @@ function colunasAgendamento() {
 function renderKanbanAgendamento() {
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.agendamentos, "agendamento", STATE.etapasAgendamento,
     (a) => [a.clienteNome, a.telefone, a.email, a.instagram, a.observacoes, a.motivoPerda].join(" "));
-  renderKanban("kanban-agendamento", "agendamento", colunasAgendamento(), visiveis, (a) => a.etapa, renderCardAgendamento);
+  renderKanban("kanban-agendamento", "agendamento", colunasAgendamento(), ordenarPorUltimoToque(visiveis), (a) => a.etapa, renderCardAgendamento);
   renderListaFunil("agendamento", visiveis, STATE.etapasAgendamento, (a) => a.etapa,
     (a) => `${telefoneCopiavel(a.telefone)}${a.data ? ` · ${fmtData(a.data)} ${esc(a.hora || "")}` : ""}`);
 
@@ -1590,8 +1610,15 @@ async function proximaTransicao(colecaoNome, card, novaEtapa, extra) {
 // Conversa/ligação registrada sem mudar de etapa (funil-crm regra 3).
 // Nunca conta como transição — vive na própria subcoleção `atividades`.
 const TIPOS_ATIVIDADE = ["Conversa no WhatsApp", "Ligação"];
+// Junto com a atividade, o card ganha a hora do contato (zera o prazo e sobe
+// na coluna) e +1 no contador. Timestamp.now(), e não serverTimestamp(),
+// pra o card subir na hora, sem esperar o servidor (crença 11).
 async function registrarAtividade(colecaoNome, cardId, tipo, nota) {
-  await addDoc(collection(db, colecaoNome, cardId, "atividades"), { tipo, nota: nota || "", criadoEm: serverTimestamp() });
+  const agora = Timestamp.now();
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, colecaoNome, cardId, "atividades")), { tipo, nota: nota || "", criadoEm: agora });
+  batch.update(doc(db, colecaoNome, cardId), { ultimaAtividadeEm: agora, qtdAtividades: increment(1), updatedAt: serverTimestamp() });
+  await batch.commit();
 }
 async function buscarAtividades(colecaoNome, cardId) {
   try {
@@ -1627,13 +1654,17 @@ document.getElementById("btn-salvar-atividade").addEventListener("click", async 
   const { colecaoNome, cardId, aoSalvar } = pendingAtividade;
   const tipo = document.getElementById("mat-tipo").value;
   const nota = document.getElementById("mat-nota").value.trim();
+  // Sem isso, duplo clique grava duas atividades e soma 2 no contador.
+  pendingAtividade = null;
   try {
     await registrarAtividade(colecaoNome, cardId, tipo, nota);
     fecharModal("modal-atividade");
-    pendingAtividade = null;
     mostrarToast("Atividade registrada.");
     if (aoSalvar) aoSalvar();
-  } catch (err) { mostrarErro(err.message); }
+  } catch (err) {
+    pendingAtividade = { colecaoNome, cardId, aoSalvar };
+    mostrarErro(err.message);
+  }
 });
 
 async function excluirAgendamento(id) {
@@ -1864,12 +1895,12 @@ function colunasVendas() {
 
 function renderCardOportunidade(o) {
   const etapaCfg = STATE.etapasVenda.find((e) => e.id === o.etapa);
-  return `
+  return `${renderContadorContatos(o)}
     <div class="kcard-nome">${esc(o.clienteNome)}${o.nivelInteresse ? ` <span class="kcard-nivel" title="${esc(labelNivelInteresse(o.nivelInteresse))}">${o.nivelInteresse}</span>` : ""}</div>
     <div class="kcard-sub">${esc(o.telefone || "")}${o.data ? ` · ${fmtData(o.data)} ${esc(o.hora || "")}` : ""}</div>
     <div class="kcard-foot">
       <span class="kcard-valor">${fmtMoeda(o.valorProposto)}</span>
-      ${renderBadgeSla(o.dataEntrouEtapa, etapaCfg)}
+      ${renderBadgeSla(inicioPrazo(o), etapaCfg)}
     </div>
     ${o.perdida && o.motivoPerda ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(o.motivoPerda)}</div>` : ""}
   `;
@@ -1878,7 +1909,7 @@ function renderCardOportunidade(o) {
 function renderKanbanVendas() {
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.oportunidades, "vendas", STATE.etapasVenda,
     (o) => [o.clienteNome, o.telefone, o.email, o.instagram, o.observacoes, o.motivoPerda].join(" "));
-  renderKanban("kanban-vendas", "vendas", colunasVendas(), visiveis, (o) => o.etapa, renderCardOportunidade);
+  renderKanban("kanban-vendas", "vendas", colunasVendas(), ordenarPorUltimoToque(visiveis), (o) => o.etapa, renderCardOportunidade);
   renderListaFunil("vendas", visiveis, STATE.etapasVenda, (o) => o.etapa,
     (o) => `${fmtMoeda(o.valorProposto)} · ${telefoneCopiavel(o.telefone)}`);
 
@@ -3173,10 +3204,18 @@ document.getElementById("btn-salvar-contrato-status").addEventListener("click", 
   if (!pendingContratoStatusId) return;
   const dataContrato = document.getElementById("mcs-data-contrato").value;
   if (!dataContrato) { mostrarErro("Informe a data do contrato."); return; }
+  const status = document.getElementById("mcs-status").value;
   try {
-    await updateDoc(doc(db, "contratos", pendingContratoStatusId), {
-      dataContrato, status: document.getElementById("mcs-status").value
-    });
+    // Cancelado é o distrato: as parcelas não pagas saem da dívida (atraso,
+    // Painel, cobrança pelo WhatsApp, que só olham "esperado"). As pagas
+    // ficam como recebidas. Voltar pra Ativo devolve as parcelas à cobrança.
+    const de = status === "cancelado" ? "esperado" : "cancelado";
+    const para = status === "cancelado" ? "cancelado" : "esperado";
+    const batch = writeBatch(db);
+    batch.update(doc(db, "contratos", pendingContratoStatusId), { dataContrato, status });
+    STATE.parcelas.filter((p) => p.contratoId === pendingContratoStatusId && p.status === de)
+      .forEach((p) => batch.update(doc(db, "parcelas", p.id), { status: para }));
+    await batch.commit();
     fecharModal("modal-contrato-status");
     pendingContratoStatusId = null;
     mostrarToast("Contrato atualizado.");
@@ -3302,11 +3341,11 @@ async function enviarContratoParaAssinatura(id) {
 
 function renderCardAdmin(c) {
   const etapaCfg = STATE.etapasAdmin.find((e) => e.id === c.etapa);
-  return `
+  return `${renderContadorContatos(c)}
     <div class="kcard-nome">${esc(c.clienteNome)}</div>
     <div class="kcard-sub">${fmtMoeda(c.valorTotal)}</div>
     <div class="kcard-foot">
-      ${renderBadgeSla(c.dataEntrouEtapa, etapaCfg)}
+      ${renderBadgeSla(inicioPrazo(c), etapaCfg)}
     </div>
   `;
 }
@@ -3318,7 +3357,7 @@ function colunasAdmin() {
 function renderKanbanAdministrativo() {
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.cardsAdmin, "administrativo", STATE.etapasAdmin,
     (c) => [c.clienteNome, String(c.valorTotal || "")].join(" "));
-  renderKanban("kanban-administrativo", "administrativo", colunasAdmin(), visiveis, (c) => c.etapa, renderCardAdmin);
+  renderKanban("kanban-administrativo", "administrativo", colunasAdmin(), ordenarPorUltimoToque(visiveis), (c) => c.etapa, renderCardAdmin);
   renderListaFunil("administrativo", visiveis, STATE.etapasAdmin, (c) => c.etapa, (c) => fmtMoeda(c.valorTotal));
 
   const valorTotal = doPeriodo.reduce((s, c) => s + (Number(c.valorTotal) || 0), 0);
@@ -3676,7 +3715,9 @@ function abrirDetalheParcela(id) {
     campos: [
       ["Valor", esc(fmtMoeda(p.valor))],
       ["Vencimento", esc(fmtData(p.vencimento))],
-      p.status === "realizado"
+      p.status === "cancelado"
+        ? ["Status", "Cancelada (contrato distratado)"]
+        : p.status === "realizado"
         ? ["Status", `Pago em ${esc(fmtData(p.dataPagamento))} <button class="btn-small" style="margin-left:8px;" onclick="window.__jm.desmarcarPago('parcela','${id}')">Desfazer</button>`]
         : ["Status", `Esperado <button class="btn-small" style="margin-left:8px;" onclick="window.__jm.abrirModalMarcarPago('parcela','${id}')">Marcar paga</button>`]
     ],
@@ -3892,7 +3933,7 @@ function renderFinanceiro() {
   </tr>`).join("") || `<tr><td colspan="5"><div class="empty">Nenhuma parcela vencida.</div></td></tr>`;
 
   document.getElementById("tabela-parcelas-periodo").innerHTML = parcelasDoPeriodo
-    .slice().sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""))
+    .filter((p) => p.status !== "cancelado").sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""))
     .map((p) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheParcela('${p.id}')">
       <td>${esc(p.clienteNome)}</td><td>${p.numero === 0 ? "Entrada" : "Parcela " + p.numero}</td>
       <td>${fmtData(p.vencimento)}</td><td class="num">${fmtMoeda(p.valor)}</td>
