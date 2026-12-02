@@ -3222,6 +3222,19 @@ document.getElementById("btn-salvar-contrato-status").addEventListener("click", 
   } catch (err) { mostrarErro(err.message); }
 });
 
+// Contrato Cancelado com parcela ainda "esperado" (cancelado numa aba com o
+// app.js antigo, em 02/12 a Solar Roof) seguia na cobrança. Quem carrega
+// contratos e parcelas acerta: as não pagas viram "cancelado".
+const distratosEmAndamento = new Set();
+function reconciliarDistratos() {
+  const cancelados = new Set(STATE.contratos.filter((c) => statusContrato(c) === "cancelado").map((c) => c.id));
+  const soltas = STATE.parcelas.filter((p) => cancelados.has(p.contratoId) && p.status === "esperado" && !distratosEmAndamento.has(p.id));
+  if (!soltas.length) return;
+  const batch = writeBatch(db);
+  soltas.forEach((p) => { distratosEmAndamento.add(p.id); batch.update(doc(db, "parcelas", p.id), { status: "cancelado" }); });
+  batch.commit().catch(() => soltas.forEach((p) => distratosEmAndamento.delete(p.id)));
+}
+
 function abrirDetalheContrato(id) {
   const c = STATE.contratos.find((x) => x.id === id);
   if (!c) return;
@@ -5059,6 +5072,7 @@ async function iniciarListeners() {
 
   onSnapshot(query(collection(db, "contratos"), orderBy("dataGeracao", "desc")), { includeMetadataChanges: true }, (snap) => {
     STATE.contratos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    reconciliarDistratos();
     renderTabelaContratos();
     renderTabelaClientes();
     renderFinanceiro();
@@ -5068,6 +5082,7 @@ async function iniciarListeners() {
 
   onSnapshot(query(collection(db, "parcelas"), orderBy("vencimento")), { includeMetadataChanges: true }, (snap) => {
     STATE.parcelas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    reconciliarDistratos();
     renderTabelaContratos();
     renderFinanceiro();
     abrirCobrancaPedida_();
