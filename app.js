@@ -3297,18 +3297,17 @@ function abrirDetalheContrato(id) {
   }
   const clienteDoContrato = STATE.clientes.find((x) => x.id === c.clienteId);
   if (c.linkAssinatura) {
+    const emailDoEnvio = clienteDoContrato && clienteDoContrato.email;
     campos.push(["Assinatura eletrônica", `
-      <p class="hint" style="margin-bottom:6px;">Status: ${esc(LABEL_STATUS_ASSINATURA[c.statusAssinatura] || "Enviado")} — e-mail disparado pra ${esc((clienteDoContrato && clienteDoContrato.email) || "—")} em ${esc(fmtDataHora(c.enviadoAssinaturaEm))}.</p>
-      <a href="${esc(c.linkAssinatura)}" target="_blank" rel="noopener">Abrir link de assinatura</a>
+      <p class="hint" style="margin-bottom:6px;">Status: ${esc(LABEL_STATUS_ASSINATURA[c.statusAssinatura] || "Enviado")} — ${emailDoEnvio ? `e-mail disparado pra ${esc(emailDoEnvio)}` : "link gerado pra mandar pelo WhatsApp"} em ${esc(fmtDataHora(c.enviadoAssinaturaEm))}.</p>
+      <a href="${esc(c.linkAssinatura)}" target="_blank" rel="noopener">${esc(c.linkAssinatura)}</a>
     `]);
   } else if (c.pdfFileId) {
     const emailCliente = clienteDoContrato && clienteDoContrato.email;
-    // Botão sempre aparece — quando falta e-mail, fica desabilitado com um
-    // aviso explicando por quê (nunca some: a pessoa precisa entender que
-    // a ação existe, só não está disponível agora).
+    // Sem e-mail, o mesmo botão gera só o link (a Autentique não manda nada).
     campos.push(["Assinatura eletrônica", `
-      <button class="btn btn-primary" ${emailCliente ? "" : "disabled"} title="${emailCliente ? "" : "Cadastre um e-mail pro cliente antes"}" onclick="window.__jm.enviarContratoParaAssinatura('${id}')">Enviar para assinatura digital</button>
-      ${emailCliente ? "" : `<p class="hint" style="margin-top:6px;">Cadastre um e-mail pro cliente pra poder enviar o contrato pra assinatura digital.</p>`}
+      <button class="btn btn-primary" onclick="window.__jm.enviarContratoParaAssinatura('${id}')">${emailCliente ? "Enviar para assinatura digital" : "Gerar link de assinatura"}</button>
+      ${emailCliente ? "" : `<p class="hint" style="margin-top:6px;">Cliente sem e-mail: o link sai aqui pra você mandar pelo WhatsApp.</p>`}
     `]);
   }
   abrirDetalhe({
@@ -3352,11 +3351,12 @@ async function enviarContratoParaAssinatura(id) {
   if (!c) return;
   if (!c.pdfFileId) { mostrarErro("Gere o PDF do contrato antes de enviar pra assinatura."); return; }
   const cliente = STATE.clientes.find((x) => x.id === c.clienteId);
-  if (!cliente || !cliente.email) { mostrarErro("Cadastre o e-mail do cliente antes de enviar pra assinatura."); return; }
-  mostrarToast(`Enviando contrato de ${c.clienteNome} pra assinatura...`);
+  // Sem e-mail, a Autentique só devolve o link, pra mandar pelo WhatsApp.
+  const emailCliente = (cliente && cliente.email) || "";
+  mostrarToast(`${emailCliente ? "Enviando contrato" : "Gerando o link de assinatura"} de ${c.clienteNome}...`);
   try {
     const resp = await chamarAppsScript("enviarParaAssinatura", {
-      fileId: c.pdfFileId, clienteNome: c.clienteNome, clienteEmail: cliente.email,
+      fileId: c.pdfFileId, clienteNome: c.clienteNome, clienteEmail: emailCliente,
       nomeDocumento: `Contrato ${produtoDe(c) === "fast_start" ? "Fast Start " : ""}- ${c.clienteNome}`
     });
     await updateDoc(doc(db, "contratos", id), {
@@ -3365,7 +3365,7 @@ async function enviarContratoParaAssinatura(id) {
       statusAssinatura: "enviado",
       enviadoAssinaturaEm: serverTimestamp()
     });
-    mostrarToast(`Contrato enviado pra assinatura — e-mail disparado pra ${cliente.email}.`);
+    mostrarToast(emailCliente ? `Contrato enviado pra assinatura — e-mail disparado pra ${emailCliente}.` : "Link de assinatura gerado. Mande pelo WhatsApp.");
     abrirDetalheContrato(id);
   } catch (err) {
     mostrarErro("Não foi possível enviar pra assinatura: " + err.message);

@@ -245,9 +245,12 @@ var AUTENTIQUE_GRAPHQL_URL_ = "https://api.autentique.com.br/v2/graphql";
 // dispara o e-mail com o link de assinatura pro "clienteEmail" — este
 // script só aciona a API e devolve o link também, como cópia de backup
 // (ex: caso o Benedito precise reenviar manualmente por WhatsApp).
+// Sem e-mail, o signatário entra só com o nome: a Autentique não manda
+// nada e o link volta pra ser enviado pelo WhatsApp (2026-12-07), como no
+// contrato do Fast Start.
 function acaoEnviarParaAssinatura_(fileId, clienteNome, clienteEmail, nomeDocumento) {
   if (!fileId) return { ok: false, erro: "Falta o PDF do contrato — gere o PDF antes de enviar pra assinatura." };
-  if (!clienteEmail) return { ok: false, erro: "O cliente precisa ter um e-mail cadastrado pra receber o link de assinatura." };
+  if (!clienteEmail && !clienteNome) return { ok: false, erro: "Falta o nome do cliente pra gerar o link de assinatura." };
 
   var props = PropertiesService.getScriptProperties();
   var token = props.getProperty("AUTENTIQUE_API_TOKEN");
@@ -271,7 +274,9 @@ function acaoEnviarParaAssinatura_(fileId, clienteNome, clienteEmail, nomeDocume
     "id name signatures { public_id email link { short_link } } } }";
   var variables = {
     document: { name: nomeDocumento || ("Contrato - " + (clienteNome || "Cliente")) },
-    signers: [{ email: clienteEmail, name: clienteNome || "", action: "SIGN" }],
+    signers: [clienteEmail
+      ? { email: clienteEmail, name: clienteNome || "", action: "SIGN" }
+      : { name: clienteNome, action: "SIGN" }],
     file: null
   };
   var operations = JSON.stringify({ query: query, variables: variables });
@@ -295,7 +300,12 @@ function acaoEnviarParaAssinatura_(fileId, clienteNome, clienteEmail, nomeDocume
   }
   var documento = json.data && json.data.createDocument;
   if (!documento) return { ok: false, erro: "Autentique não retornou o documento criado." };
-  var assinatura = (documento.signatures || [])[0] || {};
+  // A lista pode trazer também a conta dona do token; sem e-mail, o link
+  // do cliente é a assinatura sem e-mail (mesmo filtro do Fast Start).
+  var assinaturas = documento.signatures || [];
+  var assinatura = (clienteEmail ? assinaturas[0]
+    : assinaturas.filter(function (s) { return !s.email && s.link && s.link.short_link; })[0]) || {};
+  if (!clienteEmail && !assinatura.link) return { ok: false, erro: "A Autentique não devolveu o link de assinatura." };
 
   return {
     ok: true,
