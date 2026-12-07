@@ -2215,10 +2215,14 @@ function construirQualificacaoContratante(cliente) {
   return `pessoa física, portador(a) do CPF nº ${esc(cliente.cpfCnpj || "—")}, residente e domiciliado(a) em ${endereco}`;
 }
 
-// A mentoria é sempre um programa de 6 meses, independente da forma de
-// pagamento (à vista, entrada+parcelas ou personalizada) — não varia com
-// o número ou as datas das parcelas.
-const PRAZO_CONTRATO_TEXTO = "6 (seis) meses";
+// A vigência é escolhida no formulário (padrão 6 meses) e não depende da
+// forma de pagamento: um contrato de 12 meses pode ter só 3 parcelas.
+// Contrato antigo, sem o campo, continua com 6 meses (pedido de 2026-12-07).
+const VIGENCIA_PADRAO_MESES = 6;
+function prazoContratoTexto(meses) {
+  const n = parseInt(meses, 10) || VIGENCIA_PADRAO_MESES;
+  return n === 1 ? "1 (um) mês" : `${n} (${numeroInteiroExtenso(n)}) meses`;
+}
 
 // Lista (HTML) de cada parcela do contrato — funciona pras 3 formas de
 // pagamento: à vista (1 item), entrada + parcelas (rotula a numero=0 como
@@ -2325,10 +2329,18 @@ function montarHtmlContrato(cliente, contrato, parcelas, logoFastStart) {
   const comissaoPctTexto = esc(String(contrato.comissaoPct ?? 4).replace(".", ","));
   const comissaoPisoTexto = esc(fmtMoeda(contrato.comissaoPiso ?? 400000));
   const comissaoKwpTexto = esc(String(contrato.comissaoKwp ?? 60).replace(".", ","));
+  const comissaoPctExtenso = esc(numeroInteiroExtenso(Math.round(contrato.comissaoPct ?? 4)));
+  // Piso 0 = comissão sobre todo o faturamento novo (pedido de 2026-12-07).
+  const clausulaPercentual = contrato.comissaoPiso === 0
+    ? `<p>3.5 Será devida, ainda, remuneração variável correspondente a ${comissaoPctTexto}% (${comissaoPctExtenso} por cento) incidente sobre o faturamento novo mensal da CONTRATANTE.</p>`
+    : `<p>3.5 Será devida, ainda, remuneração variável correspondente a ${comissaoPctTexto}% (${comissaoPctExtenso} por cento) incidente sobre o faturamento novo da CONTRATANTE que exceder o montante de ${comissaoPisoTexto} (${esc(valorExtenso(contrato.comissaoPiso ?? 400000))}) por mês, calculada exclusivamente sobre a parcela do faturamento mensal que ultrapassar esse limite.</p>`;
   const clausulaComissaoExtra = ehComissao ? `
-<p>3.5 Será devida, ainda, remuneração variável correspondente a ${comissaoPctTexto}% (${esc(numeroInteiroExtenso(Math.round(contrato.comissaoPct ?? 4)))} por cento) incidente sobre o faturamento novo da CONTRATANTE que exceder o montante de ${comissaoPisoTexto} (${esc(valorExtenso(contrato.comissaoPiso ?? 400000))}) por mês, calculada exclusivamente sobre a parcela do faturamento mensal que ultrapassar esse limite.</p>
+${clausulaPercentual}
 <p>3.6 Para os fins desta cláusula, entende-se por "faturamento novo" o faturamento decorrente de vendas e projetos originados, direta ou indiretamente, das estratégias, processos e ações comerciais implementadas no âmbito da consultoria objeto deste contrato.</p>
-<p>3.7 Ficam excluídos da base de cálculo da remuneração variável: a) os projetos com potência instalada superior a ${comissaoKwpTexto} kWp (${esc(numeroInteiroExtenso(Math.round(contrato.comissaoKwp ?? 60)))} quilowatts-pico); e b) os projetos fechados/vendidos diretamente pelo próprio CONTRATANTE, na qualidade de CEO/sócio-administrador da empresa, sem participação da equipe comercial estruturada no âmbito da consultoria.</p>
+${contrato.comissaoKwp === 0
+  // kWp 0 = sem limite de potência: sobra só a exclusão do CEO (2026-12-07).
+  ? `<p>3.7 Ficam excluídos da base de cálculo da remuneração variável os projetos fechados/vendidos diretamente pelo próprio CONTRATANTE, na qualidade de CEO/sócio-administrador da empresa, sem participação da equipe comercial estruturada no âmbito da consultoria.</p>`
+  : `<p>3.7 Ficam excluídos da base de cálculo da remuneração variável: a) os projetos com potência instalada superior a ${comissaoKwpTexto} kWp (${esc(numeroInteiroExtenso(Math.round(contrato.comissaoKwp ?? 60)))} quilowatts-pico); e b) os projetos fechados/vendidos diretamente pelo próprio CONTRATANTE, na qualidade de CEO/sócio-administrador da empresa, sem participação da equipe comercial estruturada no âmbito da consultoria.</p>`}
 <p>3.8 Somente integrarão a base de cálculo da remuneração variável as vendas efetivamente concretizadas e cujos respectivos valores já tenham sido efetivamente recebidos pela CONTRATANTE dentro do mês de apuração.</p>
 <p>3.9 O pagamento da remuneração fixa mensal (item 3.1) será realizado todo dia 20 (vinte) de cada mês. O pagamento da remuneração variável (item 3.5) será realizado todo dia 10 (dez) do mês subsequente ao mês de apuração/referência, mediante prévio fechamento e conferência dos valores apurados entre as partes.</p>
 <p>3.10 Uma vez apurada e paga, a remuneração variável não estará sujeita a qualquer tipo de estorno, dedução, glosa ou compensação em razão de erro operacional, atraso operacional, falha de sistema ou de processo interno, sendo de responsabilidade exclusiva da CONTRATANTE conferir e validar os valores apurados previamente ao respectivo pagamento.</p>
@@ -2363,7 +2375,7 @@ ${subtituloPrograma}
 ${objetoDoContrato}
 
 <h2>2. PRAZO DE VIGÊNCIA</h2>
-<p>2.1 O presente contrato terá vigência de ${PRAZO_CONTRATO_TEXTO}, contados a partir da data de sua assinatura.</p>
+<p>2.1 O presente contrato terá vigência de ${esc(prazoContratoTexto(contrato.vigenciaMeses))}, contados a partir da data de sua assinatura.</p>
 <p>2.2 O contrato poderá ser prorrogado por igual período, mediante acordo entre as partes, formalizado por aditivo contratual.</p>
 
 <h2>3. REMUNERAÇÃO E CONDIÇÕES DE PAGAMENTO</h2>
@@ -2812,8 +2824,13 @@ function lerFormularioContrato() {
     produto: document.getElementById("mct-produto").value,
     tipoContrato: document.getElementById("mct-tipo-contrato").value,
     comissaoPct: parseMoeda(document.getElementById("mct-comissao-pct").value) || 4,
-    comissaoPiso: parseMoeda(document.getElementById("mct-comissao-piso").value) || 400000,
-    comissaoKwp: parseMoeda(document.getElementById("mct-comissao-kwp").value) || 60
+    // Vazio = piso padrão; "0" = sem piso (não pode cair no padrão pelo ||).
+    comissaoPiso: document.getElementById("mct-comissao-piso").value.trim() === "" ? 400000
+      : parseMoeda(document.getElementById("mct-comissao-piso").value),
+    vigenciaMeses: parseInt(document.getElementById("mct-vigencia-meses").value, 10) || VIGENCIA_PADRAO_MESES,
+    // Vazio = 60 kWp; "0" = sem limite de potência.
+    comissaoKwp: document.getElementById("mct-comissao-kwp").value.trim() === "" ? 60
+      : parseMoeda(document.getElementById("mct-comissao-kwp").value)
   };
 }
 
@@ -2894,6 +2911,7 @@ function aplicarProdutoContrato() {
   const forma = document.getElementById("mct-forma");
   const valor = document.getElementById("mct-valor");
   document.getElementById("mct-bloco-tipo").style.display = ehFastStart ? "none" : "block";
+  document.getElementById("mct-bloco-vigencia").style.display = ehFastStart ? "none" : "block";
   document.getElementById("mct-bloco-comissao").style.display = !ehFastStart && document.getElementById("mct-tipo-contrato").value === "consultoria_comissao" ? "block" : "none";
   const permitidas = FORMAS_POR_PRODUTO[produto];
   forma.querySelectorAll("option").forEach((o) => {
@@ -2910,6 +2928,7 @@ function limparFormularioContrato() {
   ["mct-valor", "mct-entrada", "mct-telefone", "mct-email", "mct-cpfcnpj", "mct-endereco-busca", "mct-representante-nome", "mct-representante-cpf", "mct-comissao-pct", "mct-comissao-piso", "mct-comissao-kwp"].forEach((id) => (document.getElementById(id).value = ""));
   atualizarBlocoRepresentanteContrato();
   document.getElementById("mct-tipo-contrato").value = "padrao";
+  document.getElementById("mct-vigencia-meses").value = VIGENCIA_PADRAO_MESES;
   document.getElementById("mct-bloco-comissao").style.display = "none";
   document.getElementById("mct-produto").value = "jornada";
   document.getElementById("mct-cartao-parcelas").value = 12;
@@ -3036,6 +3055,7 @@ async function gerarContrato() {
       diaVencimento: f.diaVencimento, dataContrato,
       produto: f.produto,
       tipoContrato: ehFastStart ? null : f.tipoContrato,
+      vigenciaMeses: ehFastStart ? null : f.vigenciaMeses,
       ...(ehComissao ? { comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp } : {}),
       // A taxa fica gravada no contrato: se a tabela da maquininha mudar
       // depois, o histórico continua mostrando o que foi cobrado na época.
@@ -3085,7 +3105,7 @@ async function gerarContrato() {
       clienteParaPdf,
       {
         valorTotal: f.valorTotal, formaPagamento: f.forma, valorEntrada: f.valorEntrada, numParcelas: f.numParcelas, dataContrato,
-        produto: f.produto, tipoContrato: f.tipoContrato, comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp
+        produto: f.produto, tipoContrato: f.tipoContrato, vigenciaMeses: f.vigenciaMeses, comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp
       },
       parcelasCalc,
       logo
@@ -3244,6 +3264,7 @@ function abrirDetalheContrato(id) {
   const campos = [
     ["Produto", esc(PRODUTOS[produtoDe(c)])],
     ...(produtoDe(c) === "jornada" ? [["Tipo de contrato", c.tipoContrato === "consultoria_comissao" ? "Consultoria com comissão variável" : "Padrão — Assessoria Empresarial"]] : []),
+    ...(produtoDe(c) === "jornada" ? [["Vigência", esc(prazoContratoTexto(c.vigenciaMeses))]] : []),
     ["Valor total", esc(fmtMoeda(c.valorTotal))],
     ["Forma de pagamento", esc(descricaoFormaPagamento(c.formaPagamento, c.valorEntrada, c.numParcelas))],
     ["Parcelas pagas", `${pagas}/${parcelasDoContrato.length}`],
@@ -3255,7 +3276,8 @@ function abrirDetalheContrato(id) {
     campos.push(["Taxa do cartão", `${esc(String(c.taxaCartaoPct).replace(".", ","))}% — entra ${esc(fmtMoeda(c.valorLiquidoCartao))} no caixa`]);
   }
   if (c.tipoContrato === "consultoria_comissao") {
-    campos.push(["Comissão variável", `${esc(String(c.comissaoPct ?? 4))}% sobre o que exceder ${esc(fmtMoeda(c.comissaoPiso ?? 400000))}/mês (projetos até ${esc(String(c.comissaoKwp ?? 60))} kWp)`]);
+    const baseComissao = c.comissaoPiso === 0 ? "sobre todo o faturamento novo" : `sobre o que exceder ${esc(fmtMoeda(c.comissaoPiso ?? 400000))}/mês`;
+    campos.push(["Comissão variável", `${esc(String(c.comissaoPct ?? 4))}% ${baseComissao} (${c.comissaoKwp === 0 ? "sem limite de kWp" : `projetos até ${esc(String(c.comissaoKwp ?? 60))} kWp`})`]);
   }
   if (links) {
     campos.push(["PDF", `<iframe src="${esc(links.preview)}" style="width:100%;height:340px;border:1px solid var(--line);border-radius:8px;background:#fff;"></iframe>

@@ -848,6 +848,10 @@
         <option value="consultoria_comissao">Consultoria com comissão variável (energia solar)</option>
       </select>
     </div>
+    <div class="field" id="mct-bloco-vigencia">
+      <label>Vigência do contrato (meses)</label>
+      <input type="number" id="mct-vigencia-meses" min="1" max="60" value="6">
+    </div>
     <div class="row">
       <div class="field"><label>Telefone <span style="color:var(--dourado);">*</span></label><input type="text" inputmode="numeric" maxlength="15" id="mct-telefone" placeholder="(00) 00000-0000"></div>
       <div class="field"><label>E-mail</label><input type="text" id="mct-email"></div>
@@ -888,8 +892,8 @@
       <p class="hint" style="margin-bottom:8px;">Além dos valores fixos acima, esse tipo de contrato cobra uma comissão variável sobre o faturamento excedente do cliente.</p>
       <div class="row">
         <div class="field"><label>% de comissão variável</label><input type="text" inputmode="decimal" id="mct-comissao-pct" placeholder="4"></div>
-        <div class="field"><label>Faturamento mínimo mensal pra incidir (R$)</label><input type="text" inputmode="decimal" id="mct-comissao-piso" placeholder="400.000,00"></div>
-        <div class="field"><label>Potência máx. do projeto pra contar (kWp)</label><input type="text" inputmode="decimal" id="mct-comissao-kwp" placeholder="60"></div>
+        <div class="field"><label>Faturamento mínimo mensal pra incidir (R$, 0 = sem piso)</label><input type="text" inputmode="decimal" id="mct-comissao-piso" placeholder="400.000,00"></div>
+        <div class="field"><label>Potência máx. do projeto pra contar (kWp, 0 = sem limite)</label><input type="text" inputmode="decimal" id="mct-comissao-kwp" placeholder="60"></div>
       </div>
     </div>
     <div class="field">
@@ -1311,7 +1315,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261202c"></script>
+<script type="module" src="app.js?v=20261207a"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o
