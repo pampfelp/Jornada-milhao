@@ -2489,6 +2489,17 @@ function condicaoPagamentoFastStart(contrato, parcelas) {
       clausula: `em ${n} (${nExtenso}) parcelas mensais, pagas por boleto bancário enviado pelo CONTRATADO, conforme o detalhamento abaixo:`
     };
   }
+  // Pix parcelado: hoje só entra pelo banco (Direct Solar, 14/12/2026);
+  // o formulário do Fast Start não oferece "personalizada".
+  if (forma === "personalizada") {
+    const lista = parcelas || [];
+    const primeira = lista[0], ultima = lista[lista.length - 1];
+    return {
+      destaque: `${n}x via PIX ou transferência`,
+      detalhe: primeira ? `1ª parcela em ${fmtData(primeira.vencimento)}; última em ${fmtData(ultima.vencimento)}.` : "Parcelas via PIX ou transferência bancária.",
+      clausula: `em ${n} (${nExtenso}) parcelas, via PIX ou transferência bancária para a conta indicada pelo CONTRATADO, conforme o detalhamento abaixo:`
+    };
+  }
   if (forma === "cartao") {
     if (n === 1) {
       return {
@@ -2653,7 +2664,7 @@ ${p("2.3", "O contrato poderá ser prorrogado ou convertido em outro programa do
   <td class="invest-dir"><div class="invest-dest">${esc(pagamento.destaque)}</div><div class="invest-det">${esc(pagamento.detalhe)}</div></td>
 </tr></table></div>
 ${p("3.1", `Pela participação no programa FAST START, a CONTRATANTE pagará ao CONTRATADO o valor total de <strong>${valorTotalTexto} (${esc(valorExtenso(contrato.valorTotal))})</strong>, ${esc(pagamento.clausula)}`)}
-${contrato.formaPagamento === "boleto" ? `<div class="alineas">${construirTabelaParcelasHtml(parcelas, "boleto")}</div>` : ""}
+${contrato.formaPagamento === "boleto" || contrato.formaPagamento === "personalizada" ? `<div class="alineas">${construirTabelaParcelasHtml(parcelas, contrato.formaPagamento)}</div>` : ""}
 ${p("3.2", "O acesso aos encontros e à plataforma de gestão financeira será liberado após a confirmação do pagamento.")}
 ${p("3.3", "A ausência da CONTRATANTE ou de sua equipe em qualquer encontro não gera direito a reposição individual, abatimento ou devolução de valores. Sempre que disponível, a gravação do encontro poderá ser disponibilizada aos participantes.")}
 
