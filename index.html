@@ -348,7 +348,7 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cliente</th><th>Produto</th><th>Valor total</th><th>Forma de pagamento</th><th>Parcelas pagas</th><th>Data do contrato</th><th>PDF</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Produto</th><th>Valor total</th><th>Forma de pagamento</th><th>Parcelas pagas</th><th>Data do contrato</th><th>PDF</th><th id="col-cobranca-contratos">Cobrança</th></tr></thead>
         <tbody id="tabela-contratos"></tbody>
       </table>
     </div>
@@ -879,6 +879,7 @@
           <option value="entrada_parcelas">Entrada + parcelas</option>
           <option value="personalizada">Parcelas personalizadas (valores diferentes)</option>
           <option value="cartao" hidden disabled>Cartão de crédito (link de pagamento)</option>
+          <option value="boleto" hidden disabled>Boleto parcelado</option>
         </select>
       </div>
     </div>
@@ -886,6 +887,12 @@
       <div class="field">
         <label>Parcelas no cartão</label>
         <select id="mct-cartao-parcelas"></select>
+      </div>
+    </div>
+    <div class="row" id="mct-bloco-boleto" style="display:none;">
+      <div class="field">
+        <label>Parcelas no boleto</label>
+        <select id="mct-boleto-parcelas"></select>
       </div>
     </div>
     <div id="mct-bloco-comissao" style="display:none;">
@@ -1315,7 +1322,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261207b"></script>
+<script type="module" src="app.js?v=20261214b"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o

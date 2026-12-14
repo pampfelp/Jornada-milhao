@@ -2475,11 +2475,20 @@ async function carregarLogoFastStart() {
 // Cláusula 3 e quadro "Investimento" do Fast Start. "À vista" é o texto
 // literal do modelo; o cartão é redação nova (pedido de 2026-10-19: a
 // cláusula segue a forma de pagamento do formulário, que no Fast Start só
-// oferece à vista ou cartão — ver FORMAS_POR_PRODUTO).
-function condicaoPagamentoFastStart(contrato) {
+// oferece à vista, cartão ou boleto — ver FORMAS_POR_PRODUTO). O boleto
+// (2026-12-14) também é redação nova e lista cada vencimento depois da 3.1.
+function condicaoPagamentoFastStart(contrato, parcelas) {
   const forma = contrato.formaPagamento;
   const n = contrato.numParcelas || 1;
   const nExtenso = n === 2 ? "duas" : numeroInteiroExtenso(n);
+  if (forma === "boleto") {
+    const primeira = (parcelas || [])[0];
+    return {
+      destaque: `${n}x no boleto bancário`,
+      detalhe: primeira ? `1º boleto em ${fmtData(primeira.vencimento)}; os demais, mês a mês.` : "Boletos mensais enviados pelo CONTRATADO.",
+      clausula: `em ${n} (${nExtenso}) parcelas mensais, pagas por boleto bancário enviado pelo CONTRATADO, conforme o detalhamento abaixo:`
+    };
+  }
   if (forma === "cartao") {
     if (n === 1) {
       return {
@@ -2506,7 +2515,7 @@ function montarHtmlContratoFastStart(cliente, contrato, parcelas, logo) {
   const ehPj = apenasDigitos(cliente.cpfCnpj).length > 11;
   const contato = [cliente.email && `e-mail ${esc(cliente.email)}`, cliente.telefone && `telefone ${esc(cliente.telefone)}`].filter(Boolean).join(", ");
   const qualificacao = construirQualificacaoContratante(cliente) + (contato ? `, ${contato}` : "");
-  const pagamento = condicaoPagamentoFastStart(contrato);
+  const pagamento = condicaoPagamentoFastStart(contrato, parcelas);
   const valorTotalTexto = esc(fmtMoeda(contrato.valorTotal));
   const logoImg = (classe) => logo ? `<img class="${classe}" src="${logo}" alt="Fast Start">` : "";
   const assinaturaContratante = ehPj
@@ -2644,6 +2653,7 @@ ${p("2.3", "O contrato poderá ser prorrogado ou convertido em outro programa do
   <td class="invest-dir"><div class="invest-dest">${esc(pagamento.destaque)}</div><div class="invest-det">${esc(pagamento.detalhe)}</div></td>
 </tr></table></div>
 ${p("3.1", `Pela participação no programa FAST START, a CONTRATANTE pagará ao CONTRATADO o valor total de <strong>${valorTotalTexto} (${esc(valorExtenso(contrato.valorTotal))})</strong>, ${esc(pagamento.clausula)}`)}
+${contrato.formaPagamento === "boleto" ? `<div class="alineas">${construirTabelaParcelasHtml(parcelas, "boleto")}</div>` : ""}
 ${p("3.2", "O acesso aos encontros e à plataforma de gestão financeira será liberado após a confirmação do pagamento.")}
 ${p("3.3", "A ausência da CONTRATANTE ou de sua equipe em qualquer encontro não gera direito a reposição individual, abatimento ou devolução de valores. Sempre que disponível, a gravação do encontro poderá ser disponibilizada aos participantes.")}
 
@@ -2721,6 +2731,24 @@ function calcularParcelas(valorTotal, forma, valorEntrada, numParcelas, diaVenci
   }
   if (forma === "personalizada") {
     return (parcelasPersonalizadas || []).map((p, i) => ({ numero: i + 1, valor: p.valor, vencimento: p.vencimento }));
+  }
+  // Boleto (Fast Start, pedido de 2026-12-14): N boletos iguais, sem
+  // entrada; o 1º vence na data informada e os demais no mesmo dia dos
+  // meses seguintes (dia 31 vira o último dia do mês curto). O último
+  // absorve o arredondamento.
+  if (forma === "boleto") {
+    const valorParcela = Math.round((valorTotal / numParcelas) * 100) / 100;
+    const [y0, m0, d0] = dataPrimeira.split("-").map(Number);
+    const parcelas = [];
+    for (let i = 0; i < numParcelas; i++) {
+      const mesIdx = m0 - 1 + i;
+      const y = y0 + Math.floor(mesIdx / 12);
+      const m = (mesIdx % 12) + 1;
+      const dia = Math.min(d0, diasNoMes(y, m));
+      const valor = i === numParcelas - 1 ? Math.round((valorTotal - valorParcela * (numParcelas - 1)) * 100) / 100 : valorParcela;
+      parcelas.push({ numero: i + 1, valor, vencimento: `${y}-${String(m).padStart(2, "0")}-${String(dia).padStart(2, "0")}` });
+    }
+    return parcelas;
   }
   const parcelas = [{ numero: 0, valor: valorEntrada, vencimento: dataPrimeira }];
   const restante = Math.max(valorTotal - valorEntrada, 0);
@@ -2802,6 +2830,7 @@ function lerParcelasPersonalizadasForm() {
 function descricaoFormaPagamento(forma, valorEntrada, numParcelas) {
   if (forma === "avista") return "À vista";
   if (forma === "cartao") return numParcelas > 1 ? `Cartão de crédito em ${numParcelas}x sem juros` : "Cartão de crédito à vista";
+  if (forma === "boleto") return `Boleto bancário em ${numParcelas}x`;
   if (forma === "personalizada") return `${numParcelas}x personalizadas`;
   return `Entrada de ${fmtMoeda(valorEntrada)} + ${numParcelas}x`;
 }
@@ -2817,6 +2846,7 @@ function lerFormularioContrato() {
     valorEntrada: parseMoeda(document.getElementById("mct-entrada").value),
     numParcelas: forma === "personalizada" ? parcelasPersonalizadas.length
       : forma === "cartao" ? (parseInt(document.getElementById("mct-cartao-parcelas").value, 10) || 1)
+      : forma === "boleto" ? (parseInt(document.getElementById("mct-boleto-parcelas").value, 10) || 2)
       : (parseInt(document.getElementById("mct-numparcelas").value, 10) || 1),
     diaVencimento: parseInt(document.getElementById("mct-diavencimento").value, 10) || 10,
     dataPrimeira: document.getElementById("mct-primeiraparcela").value || hojeStr(),
@@ -2839,8 +2869,10 @@ function atualizarPreviewParcelas() {
   // Bloco do cartão aparece aqui (e não só no "change" da forma) porque o
   // fechamento pelo funil e o limpar trocam a forma direto no .value.
   const ehCartao = document.getElementById("mct-forma").value === "cartao";
+  const ehBoleto = document.getElementById("mct-forma").value === "boleto";
   document.getElementById("mct-bloco-cartao").style.display = ehCartao ? "flex" : "none";
-  document.getElementById("mct-primeiraparcela-rotulo").textContent = ehCartao ? "Data do recebimento do cartão" : "Data da 1ª parcela";
+  document.getElementById("mct-bloco-boleto").style.display = ehBoleto ? "flex" : "none";
+  document.getElementById("mct-primeiraparcela-rotulo").textContent = ehCartao ? "Data do recebimento do cartão" : ehBoleto ? "Vencimento do 1º boleto" : "Data da 1ª parcela";
   const f = lerFormularioContrato();
   if (f.forma === "personalizada") {
     document.getElementById("mct-valor").value = f.valorTotal ? String(f.valorTotal.toFixed(2)).replace(".", ",") : "";
@@ -2850,6 +2882,7 @@ function atualizarPreviewParcelas() {
   let texto;
   if (f.forma === "avista") texto = `À vista: ${fmtMoeda(parcelas[0].valor)} em ${fmtData(parcelas[0].vencimento)}.`;
   else if (f.forma === "personalizada") texto = `${parcelas.length}x personalizadas, total ${fmtMoeda(f.valorTotal)}.`;
+  else if (f.forma === "boleto") texto = `${f.numParcelas} boletos de ~${fmtMoeda(parcelas[0].valor)}: o 1º em ${fmtData(parcelas[0].vencimento)}, o último em ${fmtData(parcelas[parcelas.length - 1].vencimento)}.`;
   else if (f.forma === "cartao") texto = `Cliente paga ${fmtMoeda(f.valorTotal)} em ${f.numParcelas}x no cartão. Taxa de ${String(taxaCartao(f.numParcelas)).replace(".", ",")}%: entra ${fmtMoeda(parcelas[0].valor)} no caixa em ${fmtData(parcelas[0].vencimento)}.`;
   else texto = `Entrada de ${fmtMoeda(parcelas[0].valor)} em ${fmtData(parcelas[0].vencimento)} + ${f.numParcelas}x de ~${fmtMoeda(parcelas[1] ? parcelas[1].valor : 0)}, todo dia ${f.diaVencimento}.`;
   document.getElementById("mct-preview-parcelas").textContent = texto;
@@ -2897,13 +2930,19 @@ document.getElementById("mct-cartao-parcelas").innerHTML = Array.from({ length: 
   .map((n) => `<option value="${n}">${n === 1 ? "1x (à vista)" : `${n}x`} — taxa ${String(taxaCartao(n)).replace(".", ",")}%</option>`).join("");
 document.getElementById("mct-cartao-parcelas").value = 12;
 document.getElementById("mct-cartao-parcelas").addEventListener("change", atualizarPreviewParcelas);
-// Fast Start tem um modelo só (sem "tipo de contrato") e só se vende à
-// vista (PIX) ou no cartão parcelado — decisão dele em 2026-10-19, sem
-// entrada + parcelas. O cartão, por sua vez, é só do Fast Start: o texto
-// de pagamento da Jornada fala em depósito e vencimentos, não em link.
+const BOLETO_PARCELAS_PADRAO = 12;
+document.getElementById("mct-boleto-parcelas").innerHTML = Array.from({ length: 11 }, (_, i) => i + 2)
+  .map((n) => `<option value="${n}">${n}x</option>`).join("");
+document.getElementById("mct-boleto-parcelas").value = BOLETO_PARCELAS_PADRAO;
+document.getElementById("mct-boleto-parcelas").addEventListener("change", atualizarPreviewParcelas);
+// Fast Start tem um modelo só (sem "tipo de contrato") e se vende à vista
+// (PIX), no cartão parcelado (decisão dele em 2026-10-19) ou no boleto
+// parcelado de 2 a 12x (pedido de 2026-12-14), sem entrada + parcelas.
+// Cartão e boleto são só do Fast Start: a cláusula de pagamento da
+// Jornada não tem texto para eles.
 const FORMAS_POR_PRODUTO = {
   jornada: ["avista", "entrada_parcelas", "personalizada"],
-  fast_start: ["avista", "cartao"]
+  fast_start: ["avista", "cartao", "boleto"]
 };
 function aplicarProdutoContrato() {
   const produto = document.getElementById("mct-produto").value;
@@ -2932,6 +2971,7 @@ function limparFormularioContrato() {
   document.getElementById("mct-bloco-comissao").style.display = "none";
   document.getElementById("mct-produto").value = "jornada";
   document.getElementById("mct-cartao-parcelas").value = 12;
+  document.getElementById("mct-boleto-parcelas").value = BOLETO_PARCELAS_PADRAO;
   comboContrato.reset();
   parcelamentoAutoPreenchido = true;
   document.getElementById("mct-numparcelas").value = 1;
@@ -3151,9 +3191,28 @@ document.getElementById("contr-busca").addEventListener("input", (e) => {
 
 function formaPagamentoLabel(c) {
   if (c.formaPagamento === "cartao") return `Cartão ${c.numParcelas}x`;
+  if (c.formaPagamento === "boleto") return `Boleto ${c.numParcelas}x`;
   return c.formaPagamento === "avista" ? "À vista" : c.formaPagamento === "personalizada" ? `${c.numParcelas}x personalizadas` : `Entrada + ${c.numParcelas}x`;
 }
 function statusContrato(c) { return c.status === "cancelado" ? "cancelado" : "ativo"; }
+
+// Cobrança pela tela de Contratos (pedido de 2026-12-14): o botão cobra a
+// parcela em aberto mais antiga do contrato (vencida primeiro, senão a
+// próxima), pelo mesmo cobrarParcela do Painel Financeiro. Cartão fica de
+// fora: a parcela dele é o repasse da operadora, não dívida do cliente.
+function parcelaParaCobrar(c) {
+  if (statusContrato(c) !== "ativo" || c.formaPagamento === "cartao") return null;
+  return STATE.parcelas
+    .filter((p) => p.contratoId === c.id && p.status === "esperado" && p.vencimento)
+    .sort((a, b) => a.vencimento.localeCompare(b.vencimento))[0] || null;
+}
+function celulaCobrancaContrato(c) {
+  const p = parcelaParaCobrar(c);
+  if (!p) return "—";
+  const rotulo = p.numero === 0 ? "entrada" : `parcela ${p.numero}`;
+  const vencida = p.vencimento < hojeStr();
+  return `<button class="btn-small" title="${vencida ? "Vencida" : "Vence"} em ${fmtData(p.vencimento)}" onclick="event.stopPropagation();window.__jm.cobrarParcela('${p.id}',this)">Cobrar ${rotulo}</button>`;
+}
 
 function renderTabelaContratos() {
   const termoBusca = STATE.buscaContratos.trim().toLowerCase();
@@ -3185,6 +3244,8 @@ function renderTabelaContratos() {
     <div class="kpi-card positive"><div class="label">Contratos ativos</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosAtivos')">${contratosAtivos.length}</div><div class="sub">de ${contratosVisiveis.length} no total</div></div>
   `;
 
+  const comCobranca = podeVer("financeiro");
+  document.getElementById("col-cobranca-contratos").classList.toggle("hidden", !comCobranca);
   document.getElementById("tabela-contratos").innerHTML = contratosVisiveis.map((c) => {
     const parcelasDoContrato = STATE.parcelas.filter((p) => p.contratoId === c.id);
     const pagas = parcelasDoContrato.filter((p) => p.status === "realizado").length;
@@ -3197,8 +3258,9 @@ function renderTabelaContratos() {
       <td>${pagas}/${parcelasDoContrato.length}</td>
       <td>${fmtData(dataContratoDe(c))}</td>
       <td>${links ? `<a href="${esc(links.download)}" onclick="event.stopPropagation()">Baixar PDF</a>` : c.pdfUrl ? `<a href="${esc(c.pdfUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver PDF</a>` : `<button class="btn-small" onclick="event.stopPropagation();window.__jm.gerarPdfContratoExistente('${c.id}')">Gerar PDF</button>`}</td>
+      ${comCobranca ? `<td>${celulaCobrancaContrato(c)}</td>` : ""}
     </tr>`;
-  }).join("") || `<tr><td colspan="7"><div class="empty">${termoBusca ? "Nenhum contrato encontrado pra essa busca." : STATE.filtroProduto !== "todos" ? `Nenhum contrato de ${esc(PRODUTOS[STATE.filtroProduto])} ainda.` : "Nenhum contrato ainda."}</div></td></tr>`;
+  }).join("") || `<tr><td colspan="8"><div class="empty">${termoBusca ? "Nenhum contrato encontrado pra essa busca." : STATE.filtroProduto !== "todos" ? `Nenhum contrato de ${esc(PRODUTOS[STATE.filtroProduto])} ainda.` : "Nenhum contrato ainda."}</div></td></tr>`;
 }
 
 async function excluirContrato(id) {
@@ -3778,6 +3840,7 @@ let cobrarAoCarregar = new URLSearchParams(location.search).get("cobrar");
 async function cobrarParcela(parcelaId, el) {
   const p = STATE.parcelas.find((x) => x.id === parcelaId);
   if (!p) return;
+  const rotuloOriginal = el ? el.textContent : "";
   if (el) { el.disabled = true; el.textContent = "Preparando…"; }
   document.getElementById("mcob-titulo").textContent = `Cobrar ${p.clienteNome}${MODO_TESTE_COBRANCA ? " (teste)" : ""}`;
   document.getElementById("mcob-aviso").textContent = "Criando o link na PicPay…";
@@ -3802,7 +3865,7 @@ async function cobrarParcela(parcelaId, el) {
     fecharModal("modal-cobranca");
     mostrarErro(err.message);
   } finally {
-    if (el) { el.disabled = false; el.textContent = "Cobrar pelo WhatsApp"; }
+    if (el) { el.disabled = false; el.textContent = rotuloOriginal; }
   }
 }
 
