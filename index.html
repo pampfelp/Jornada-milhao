@@ -846,6 +846,7 @@
       <select id="mct-tipo-contrato">
         <option value="padrao">Padrão — Assessoria Empresarial</option>
         <option value="consultoria_comissao">Consultoria com comissão variável (energia solar)</option>
+        <option value="jm_scale">Jornada do Milhão JM-Scale</option>
       </select>
     </div>
     <div class="field" id="mct-bloco-vigencia">
@@ -902,6 +903,25 @@
         <div class="field"><label>Faturamento mínimo mensal pra incidir (R$, 0 = sem piso)</label><input type="text" inputmode="decimal" id="mct-comissao-piso" placeholder="400.000,00"></div>
         <div class="field"><label>Potência máx. do projeto pra contar (kWp, 0 = sem limite)</label><input type="text" inputmode="decimal" id="mct-comissao-kwp" placeholder="60"></div>
       </div>
+    </div>
+    <div id="mct-bloco-scale" style="display:none;">
+      <p class="hint" style="margin-bottom:8px;">No JM-Scale, o valor total e as parcelas acima são o onboarding. A remuneração mensal é só variável, pela faixa de atingimento da meta do mês, e não vira parcela no sistema.</p>
+      <label style="display:block;margin-bottom:6px;">Faixas de remuneração (abaixo da 1ª faixa = 0%)</label>
+      <div class="row">
+        <div class="field"><label>Faixa 1: meta atingida a partir de (%)</label><input type="text" inputmode="decimal" id="mct-scale-min-1" value="50"></div>
+        <div class="field"><label>Remuneração (% do faturamento)</label><input type="text" inputmode="decimal" id="mct-scale-pct-1" value="3"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label>Faixa 2: a partir de (%)</label><input type="text" inputmode="decimal" id="mct-scale-min-2" value="70"></div>
+        <div class="field"><label>Remuneração (%)</label><input type="text" inputmode="decimal" id="mct-scale-pct-2" value="4"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label>Faixa 3: a partir de (%)</label><input type="text" inputmode="decimal" id="mct-scale-min-3" value="85"></div>
+        <div class="field"><label>Remuneração (%)</label><input type="text" inputmode="decimal" id="mct-scale-pct-3" value="5"></div>
+      </div>
+      <div class="field"><label>Meses dos marcos principais</label><input type="text" id="mct-scale-marcos" value="abril, junho, agosto, novembro" placeholder="abril, junho, agosto, novembro"></div>
+      <div class="field"><label>Período da DRE que o cliente entrega antes de começar <span style="color:var(--dourado);">*</span></label><input type="text" id="mct-scale-dre" placeholder="julho a novembro de 2026"></div>
+      <div class="field"><label>Novos canais a avaliar (opcional)</label><input type="text" id="mct-scale-canais" placeholder="o canal PJ, na fase de setembro a novembro"></div>
     </div>
     <div class="field">
       <label>Data do contrato (assinatura)</label>
@@ -1322,7 +1342,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261214c"></script>
+<script type="module" src="app.js?v=20261217a"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o

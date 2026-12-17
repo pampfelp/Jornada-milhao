@@ -1949,7 +1949,8 @@ async function moverOportunidade(id, novaEtapa) {
     document.getElementById("mct-valor").value = op.valorProposto ? String(op.valorProposto).replace(".", ",") : "";
     document.getElementById("mct-forma").value = "avista";
     document.getElementById("mct-tipo-contrato").value = "padrao";
-    document.getElementById("mct-bloco-comissao").style.display = "none";
+    limparCamposScale();
+    aplicarTipoContrato();
     document.getElementById("mct-data-contrato").value = hojeStr();
     document.getElementById("mct-primeiraparcela").value = hojeStr();
     document.getElementById("mct-linha-parcelamento").style.display = "none";
@@ -2251,8 +2252,14 @@ function construirTabelaParcelasHtml(parcelas, forma) {
 // referência pulava 3.7 e 7.2/7.3 — sinal de edição manual sem
 // renumerar; aqui fica sequencial) e os parâmetros (%, piso, kWp)
 // configuráveis no formulário em vez de fixos no texto.
+const TIPOS_CONTRATO = {
+  padrao: "Padrão — Assessoria Empresarial",
+  consultoria_comissao: "Consultoria com comissão variável",
+  jm_scale: "Jornada do Milhão JM-Scale"
+};
 function montarHtmlContrato(cliente, contrato, parcelas, logoFastStart) {
   if (produtoDe(contrato) === "fast_start") return montarHtmlContratoFastStart(cliente, contrato, parcelas, logoFastStart);
+  if (contrato.tipoContrato === "jm_scale") return montarHtmlContratoScale(cliente, contrato, parcelas, logoFastStart);
   const ehComissao = contrato.tipoContrato === "consultoria_comissao";
   const dataContrato = contrato.dataContrato || hojeStr();
   const nomeCliente = esc(cliente.nome);
@@ -2447,6 +2454,326 @@ ${clausulaComissaoExtra}
 </body></html>`;
 }
 
+// ═══ Contrato JM-Scale (2026-12-17) ═══
+// Texto do "Contrato JM Geração Solar.docx" recebido em 2026-12-17, com
+// numeração refeita em sequência, gênero das partes uniformizado (o
+// CONTRATADO, a CONTRATANTE) e erros de digitação corrigidos. Layout na
+// marca da Jornada (preto #0A0A0A, dourado #FED116, Sora + Manrope), no
+// mesmo esquema testado do Fast Start: capa, cabeçalho no <thead> que o
+// Chromium do Code.gs repete em toda página e rodapé por margin box.
+function fmtNumeroBr(n) {
+  return String(Math.round(n * 100) / 100).replace(".", ",");
+}
+// Linhas da tabela de faixas: "Abaixo de 50%" -> 0%, "De 50% a 69,99%" -> 3%...
+function faixasScaleTexto(faixas) {
+  const ordenadas = [...faixas].sort((a, b) => a.min - b.min);
+  const linhas = [{ faixa: `Abaixo de ${fmtNumeroBr(ordenadas[0].min)}%`, pct: "0%" }];
+  ordenadas.forEach((f, i) => {
+    const proxima = ordenadas[i + 1];
+    linhas.push({
+      faixa: proxima
+        ? `De ${fmtNumeroBr(f.min)}% a ${(proxima.min - 0.01).toFixed(2).replace(".", ",")}%`
+        : `${fmtNumeroBr(f.min)}% ou mais`,
+      pct: `${fmtNumeroBr(f.pct)}%`
+    });
+  });
+  return linhas;
+}
+function percentualComExtenso(n) {
+  return Number.isInteger(n) ? `${n}% (${numeroInteiroExtenso(n)} por cento)` : `${fmtNumeroBr(n)}%`;
+}
+// "abril, junho, agosto, novembro" (ou "... e novembro") -> lista de meses.
+function listaMarcosScale(texto) {
+  return String(texto || "").split(/,|\s+e\s+/).map((s) => s.trim()).filter(Boolean);
+}
+function juntarComE(itens) {
+  return itens.length > 1 ? `${itens.slice(0, -1).join(", ")} e ${itens[itens.length - 1]}` : (itens[0] || "");
+}
+
+function montarHtmlContratoScale(cliente, contrato, parcelas, logos) {
+  const nomeCliente = esc(cliente.nome);
+  const ehPj = apenasDigitos(cliente.cpfCnpj).length > 11;
+  const contato = [cliente.telefone && `telefone ${esc(cliente.telefone)}`, cliente.email && `e-mail ${esc(cliente.email)}`].filter(Boolean).join(", ");
+  const qualificacao = construirQualificacaoContratante(cliente) + (contato ? `, ${contato}` : "");
+  const faixas = (contrato.scaleFaixas && contrato.scaleFaixas.length ? contrato.scaleFaixas : SCALE_FAIXAS_PADRAO).slice().sort((a, b) => a.min - b.min);
+  const linhasFaixas = faixasScaleTexto(faixas);
+  const pctMaximo = Math.max(...faixas.map((f) => f.pct));
+  const marcos = listaMarcosScale(contrato.scaleMarcos);
+  const vigenciaMeses = parseInt(contrato.vigenciaMeses, 10) || VIGENCIA_PADRAO_MESES;
+  const img = (src, classe) => src ? `<img class="${classe}" src="${src}" alt="Jornada do Milhão">` : "";
+  const bussola = logos && logos.bussola;
+  const lettering = logos && logos.lettering;
+
+  const secao = (num, titulo) => `<div class="secao-esp"><table class="secao"><tr><td class="secao-num">${num}</td><td class="secao-tit">${titulo}</td></tr></table></div>`;
+  const p = (num, texto) => `<p><span class="n">${num}</span>  ${texto}</p>`;
+  const alineas = (itens) => `<div class="alineas">${itens.map(([l, t]) => `<p><span class="n">${l})</span>  ${t}</p>`).join("")}</div>`;
+  const lista = (itens) => `<ul class="marcadores">${itens.map((i) => `<li>${i}</li>`).join("")}</ul>`;
+  const modulo = (rotulo, itens) => `<table class="modulo"><tr>
+    <td class="modulo-rot"><div class="modulo-sup">MÓDULO</div><div class="modulo-nome">${rotulo}</div></td>
+    <td class="modulo-cont">${lista(itens)}</td>
+  </tr></table>`;
+  const entregavel = (letra, titulo, itens) => `<div class="bloco"><h3><span class="n">${letra})</span> ${titulo}</h3>${lista(itens)}</div>`;
+  // Numeração da cláusula 3 por contador: o item dos marcos é opcional e
+  // não pode deixar buraco na sequência.
+  let c3 = 0;
+  const p3 = (texto) => p(`3.${++c3}`, texto);
+
+  const rotuloParcela = (pc) => contrato.formaPagamento === "avista" ? "Pagamento único"
+    : pc.numero === 0 ? "Entrada" : `${pc.numero}ª parcela`;
+  const tabelaOnboarding = `<table class="tabela parcelas"><thead><tr><th>Pagamento</th><th>Vencimento</th><th class="dir">Valor</th></tr></thead><tbody>
+${(parcelas || []).map((pc) => `<tr><td>${esc(rotuloParcela(pc))}</td><td>${esc(fmtData(pc.vencimento))}</td><td class="dir"><strong>${esc(fmtMoeda(pc.valor))}</strong><div class="extenso">${esc(valorExtenso(pc.valor))}</div></td></tr>`).join("")}
+</tbody></table>`;
+  const tabelaFaixas = `<table class="tabela faixas"><thead><tr><th>Atingimento da meta do mês</th><th class="dir">Remuneração (% sobre o faturamento do mês)</th></tr></thead><tbody>
+${linhasFaixas.map((l, i) => `<tr class="${i === linhasFaixas.length - 1 ? "topo" : ""}"><td>${esc(l.faixa)}</td><td class="dir pct">${esc(l.pct)}</td></tr>`).join("")}
+</tbody></table>`;
+  const qtdParcelas = (parcelas || []).length;
+
+  const assinaturaContratante = ehPj
+    ? `<div class="ass-nome">${nomeCliente}</div>
+       ${cliente.representanteNome ? `<div class="ass-info">Representante: ${esc(cliente.representanteNome)}</div>` : ""}
+       ${cliente.representanteCpf ? `<div class="ass-info">CPF: ${esc(cliente.representanteCpf)}</div>` : ""}`
+    : `<div class="ass-nome">${nomeCliente}</div>
+       <div class="ass-info">CPF: ${esc(cliente.cpfCnpj || "—")}</div>`;
+
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Contrato JM-Scale - ${nomeCliente}</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;}
+@page{size:A4;margin:0 0 20mm 0;
+  @bottom-left{content:"JORNADA DO M1LHÃO  \\2022  JM-SCALE";white-space:pre;font-family:Sora,Arial,sans-serif;font-weight:700;font-size:7pt;letter-spacing:1pt;color:#0A0A0A;margin-left:20mm;margin-top:4mm;padding-top:1.6mm;border-top:0.5mm solid #FED116;vertical-align:top;}
+  @bottom-right{content:"Página " counter(page) " de " counter(pages);font-family:Manrope,Arial,sans-serif;font-size:7.5pt;color:#6E6E6E;margin-right:20mm;margin-top:4mm;padding-top:1.6mm;border-top:0.5mm solid #FED116;vertical-align:top;}
+}
+@page capa{margin:0;@bottom-right{content:none;border:none;}@bottom-left{content:none;border:none;}}
+body{margin:0;font-family:Manrope,Arial,sans-serif;font-size:9.5pt;line-height:1.6;color:#1A1A1A;text-rendering:geometricPrecision;font-variant-ligatures:none;font-feature-settings:"calt" 0,"liga" 0;}
+/* sem calt/liga: a Manrope troca "(c)" por "©" na alínea (c) da 3.8 */
+.capa{page:capa;width:210mm;height:297mm;background:#0A0A0A;text-align:center;position:relative;color:#fff;}
+.capa-bussola{width:64mm;margin-top:42mm;}
+.capa-lettering{display:block;width:92mm;margin:9mm auto 0;}
+.capa-linha{width:28mm;height:0.8mm;background:#FED116;margin:11mm auto 8mm;}
+.capa-titulo{font-family:Sora,Arial,sans-serif;font-weight:600;font-size:10.5pt;letter-spacing:3pt;color:#fff;margin:0;}
+.capa-scale{font-family:Sora,Arial,sans-serif;font-weight:800;font-size:34pt;letter-spacing:2pt;color:#FED116;line-height:1.15;margin:3mm 0 0;}
+.capa-sub{color:#B3B3B3;font-size:9.5pt;margin-top:6mm;}
+.capa-cliente{position:absolute;left:0;right:0;bottom:22mm;color:#B3B3B3;font-size:8.5pt;letter-spacing:1pt;}
+.capa-cliente strong{color:#fff;font-family:Sora,Arial,sans-serif;font-weight:600;letter-spacing:0.5pt;}
+.corpo{width:100%;border-collapse:collapse;}
+.corpo>thead>tr>td{padding:0;}
+.cab{height:17mm;background:#0A0A0A;border-bottom:0.8mm solid #FED116;position:relative;margin-bottom:10mm;}
+.cab-logo{position:absolute;left:19mm;top:2mm;height:12.6mm;}
+.cab-txt{position:absolute;right:20mm;bottom:3.2mm;color:#FED116;font-family:Sora,Arial,sans-serif;font-weight:700;font-size:7pt;letter-spacing:2pt;line-height:1;}
+.corpo>tbody>tr>td{padding:0 20mm;}
+p{margin:0 0 7pt;text-align:justify;break-inside:avoid;}
+.n{color:#9C7A00;font-weight:700;font-family:Sora,Arial,sans-serif;}
+.rotulo{font-family:Sora,Arial,sans-serif;color:#9C7A00;font-weight:700;font-size:7.5pt;letter-spacing:2pt;margin:0 0 3pt;}
+h2.titulo{font-family:Sora,Arial,sans-serif;font-size:15pt;font-weight:700;color:#0A0A0A;line-height:1.4;margin:0 0 12pt;}
+h3{font-family:Sora,Arial,sans-serif;font-size:9.8pt;font-weight:700;color:#0A0A0A;margin:9pt 0 5pt -2mm;padding-left:3mm;border-left:0.9mm solid #FED116;line-height:1.5;}
+.bloco{break-inside:avoid;}
+.nova-pagina{break-before:page;}
+.secao-esp{margin-top:5mm;padding-top:4mm;}
+table.secao{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 6mm;}
+.secao td{height:10.5mm;padding:0;vertical-align:middle;font-family:Sora,Arial,sans-serif;font-weight:700;}
+.secao-num{width:15mm;background:#FED116;color:#0A0A0A;font-size:14pt;font-weight:800;text-align:center;}
+.secao-tit{background:#0A0A0A;color:#fff;font-size:11pt;letter-spacing:1.5pt;text-transform:uppercase;padding-left:4.5mm !important;}
+ul.marcadores{list-style:none;margin:0 0 8pt;padding:0;}
+ul.marcadores li{margin:0 0 3pt;padding-left:5.5mm;position:relative;text-align:justify;}
+ul.marcadores li:before{content:"";position:absolute;left:0.8mm;top:2.1mm;width:1.6mm;height:1.6mm;background:#FED116;transform:rotate(45deg);}
+table.modulo{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 4mm;break-inside:avoid;}
+.modulo-rot{width:40mm;background:#0A0A0A;text-align:center;vertical-align:middle;padding:3mm 2mm;}
+.modulo-sup{color:#B3B3B3;font-size:6.5pt;letter-spacing:2pt;line-height:1.4;}
+.modulo-nome{font-family:Sora,Arial,sans-serif;color:#FED116;font-size:10pt;font-weight:700;text-transform:uppercase;line-height:1.3;}
+.modulo-cont{background:#F7F6F2;border-bottom:0.45mm solid #FED116;padding:3.4mm 4.3mm 1.6mm;vertical-align:middle;}
+.modulo-cont ul.marcadores{margin:0;}
+table.tabela{width:100%;border-collapse:collapse;margin:2mm 0 6mm;break-inside:avoid;font-size:9pt;}
+.tabela th{background:#0A0A0A;color:#fff;font-family:Sora,Arial,sans-serif;font-weight:600;font-size:7.8pt;letter-spacing:0.6pt;text-align:left;padding:2.4mm 3.5mm;}
+.tabela td{padding:2.3mm 3.5mm;border-bottom:0.3mm solid #E6E3DA;vertical-align:middle;}
+.tabela tbody tr:nth-child(even) td{background:#FAFAF8;}
+.tabela .dir{text-align:right;}
+.tabela td.pct{font-family:Sora,Arial,sans-serif;font-weight:700;font-size:10.5pt;color:#0A0A0A;}
+.tabela tr.topo td{background:#FFF8DB !important;font-weight:700;border-bottom:0.6mm solid #FED116;}
+.tabela .extenso{color:#6E6E6E;font-size:7.5pt;line-height:1.3;}
+table.invest{width:100%;border-collapse:collapse;table-layout:fixed;margin:3mm 0 5mm;break-inside:avoid;}
+.invest td{height:20mm;vertical-align:middle;padding:0 4.5mm;}
+.invest-esq{width:62mm;background:#0A0A0A;}
+.invest-rot{color:#B3B3B3;font-size:7pt;letter-spacing:1.8pt;line-height:1.4;}
+.invest-valor{font-family:Sora,Arial,sans-serif;color:#FED116;font-size:18pt;font-weight:800;line-height:1.3;}
+.invest-dir{background:#F7F6F2;border-bottom:0.6mm solid #FED116;}
+.invest-dest{font-family:Sora,Arial,sans-serif;font-size:10pt;font-weight:700;color:#0A0A0A;line-height:1.4;}
+.invest-det{font-size:8.8pt;color:#3A3A3A;line-height:1.45;}
+.alineas{margin:0 0 9pt 6mm;}
+.alineas p{margin-bottom:5pt;}
+.fecho{break-inside:avoid;}
+.data{text-align:right;margin:4mm 0 0;}
+table.assinaturas{width:100%;border-collapse:collapse;margin-top:24mm;}
+.assinaturas td{width:50%;vertical-align:top;text-align:center;font-size:9pt;line-height:1.55;}
+.assinaturas td:first-child{padding-right:7mm;}
+.assinaturas td:last-child{padding-left:7mm;}
+.ass-linha{border-top:0.55mm solid #0A0A0A;padding-top:3.6mm;}
+.ass-papel{font-family:Sora,Arial,sans-serif;color:#9C7A00;font-weight:700;font-size:8pt;letter-spacing:1.8pt;}
+.ass-nome{color:#0A0A0A;font-weight:700;}
+.ass-info{color:#6E6E6E;}
+</style></head><body>
+<div class="capa">
+  ${img(bussola, "capa-bussola")}
+  ${img(lettering, "capa-lettering")}
+  <div class="capa-linha"></div>
+  <div class="capa-titulo">CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE CONSULTORIA</div>
+  <div class="capa-scale">JM-SCALE</div>
+  <div class="capa-sub">Programa de ${vigenciaMeses} ${vigenciaMeses === 1 ? "mês" : "meses"}  •  Remuneração variável por meta de faturamento</div>
+  <div class="capa-cliente">CONTRATANTE  <strong>${nomeCliente}</strong></div>
+</div>
+<table class="corpo"><thead><tr><td><div class="cab">${img(lettering, "cab-logo")}<div class="cab-txt">JM-SCALE  ·  CONTRATO DE CONSULTORIA</div></div></td></tr></thead><tbody><tr><td>
+
+<div class="rotulo">PROGRAMA JORNADA DO MILHÃO  ·  JM-SCALE</div>
+<h2 class="titulo">Contrato de Prestação de Serviços de Consultoria</h2>
+
+<h3>CONTRATANTE</h3>
+<p><strong>${nomeCliente}</strong>, ${qualificacao}.</p>
+
+<h3>CONTRATADO</h3>
+<p><strong>BENEDITO JOÃO VIEGAS DE MATOS</strong>, pessoa física, brasileiro, casado, CPF nº 925.437.152-15, escritório comercial localizado na Rua Municipalidade, Edifício Mirai Offices, sala 216, bairro Umarizal, Belém/PA, e-mail expansao.viegas@gmail.com, telefone (91) 98145-9254.</p>
+<p>As partes acima qualificadas têm entre si justo e contratado o presente instrumento de Prestação de Serviços Educacionais e de Consultoria, que se regerá pelas cláusulas e condições a seguir.</p>
+
+<div class="bloco">${secao("01", "Objeto")}
+${p("1.1", "O presente contrato tem por objeto a prestação de serviços educacionais e de consultoria referentes ao programa \"Jornada do Milhão\", voltado a empresários do setor de energia solar fotovoltaica, com o objetivo de estruturar, escalar e profissionalizar as operações comerciais da CONTRATANTE.")}</div>
+${p("1.2", "Os serviços contemplam os seguintes módulos e entregáveis, sendo a execução de inteira responsabilidade da CONTRATANTE:")}
+${modulo("Comercial", [
+  "Estratégia, metas, canais e preço;",
+  "Suporte ao recrutamento e à formação de time, treinamento e rotina de gestão do time de vendas;",
+  "Acompanhamento do funil de vendas e do CRM."
+])}
+${modulo("Administrativo e financeiro", [
+  "Acompanhamento da DRE;",
+  "Controle dos tetos de custo;",
+  "Implantação das alavancas de margem."
+])}
+${modulo("Marketing e marca", [
+  "Apoio à geração de demanda;",
+  "Posicionamento da marca."
+])}
+<div class="bloco">${p("1.3", "O CONTRATADO obriga-se a entregar, ao longo da vigência:")}
+${entregavel("a", "Proposta de estruturação do time comercial", [
+  "Suporte ao recrutamento, seleção e treinamento de vendedores no ritmo das metas.",
+  "Definição de meta individual por mês por vendedor.",
+  "Formação da líder para assumir a gestão comercial diária, com acompanhamento do CONTRATADO.",
+  "Proposta de estrutura de supervisão conforme as fases do plano."
+])}</div>
+${entregavel("b", "Rotina de gestão comercial", [
+  "Implantação de rotina de gestão de vendas, com acompanhamento, que será executada pela CONTRATANTE.",
+  "Modelo de acompanhamento comercial: meta acumulada, conversão e rampagem do time.",
+  "Acompanhamento de cobrança rotineira das métricas de cada vendedor.",
+  "Revisão de fase a cada 2 (dois) meses: verificação do portão (gatilhos para a próxima etapa), contratações e ajustes."
+])}
+${entregavel("c", "Funil, CRM e geração de demanda", [
+  "Ajuste ou implantação da SDR.",
+  "Estruturação do CRM com registro de cada etapa do funil.",
+  "Suporte na implantação de rotinas de pós-venda e de indicações."
+])}
+${entregavel("d", "Margem e gestão financeira", [
+  "Suporte na implantação da DRE mensal, com fechamento até o dia 10 de cada mês.",
+  "Definição e acompanhamento dos tetos de custo por linha da DRE.",
+  "Fechamento das alavancas de compras e de precificação."
+])}
+${entregavel("e", "Relatórios e governança", [
+  "Placar comercial semanal e relatório financeiro mensal ao sócio da CONTRATANTE.",
+  contrato.scaleNovosCanais ? `Avaliação de novos canais, incluindo ${esc(contrato.scaleNovosCanais)}.` : "Avaliação de novos canais."
+])}
+${p("1.4", "Os serviços serão prestados de maneira autônoma e independente, sem vínculo empregatício entre as partes, sendo a CONTRATANTE responsável pela execução e implementação das estratégias, bem como pelo cumprimento dos prazos e das metas estabelecidas.")}
+${p("1.5", "O CONTRATADO terá liberdade para realizar seu trabalho, mas a adoção das medidas e resultados indicados, bem como a autorização para implantação dos parâmetros, modelos e sugestões resultantes do trabalho, caberá e será de inteira responsabilidade da CONTRATANTE.")}
+${p("1.6", "Permanecem também sob responsabilidade exclusiva da CONTRATANTE a operação, as compras, os projetos, a homologação, o pós-venda e a decisão final sobre todos os temas da empresa. O CONTRATADO atua como consultor de gestão e assessor operacional, sem substituir o sócio nas decisões.")}
+
+<div class="bloco">${secao("02", "Prazo de vigência")}
+${p("2.1", `O presente contrato terá vigência de ${esc(prazoContratoTexto(vigenciaMeses))}, contados a partir da data de sua assinatura.`)}</div>
+${p("2.2", "O contrato poderá ser prorrogado por igual período, mediante acordo entre as partes, formalizado por aditivo contratual.")}
+
+<div class="bloco">${secao("03", "Remuneração e condições de pagamento")}
+${p3(`Pela prestação dos serviços, a CONTRATANTE pagará ao CONTRATADO remuneração variável mensal de até ${esc(percentualComExtenso(pctMaximo))} sobre o faturamento do mês, definida pelo percentual de atingimento da meta mensal de faturamento (vendas da CONTRATANTE ao cliente final), conforme direcionador abaixo:`)}
+${tabelaFaixas}</div>
+<div class="bloco">${p3("Para o início da operação, fica definido o pagamento inicial de onboarding, conforme os seguintes detalhes:")}
+<table class="invest"><tr>
+  <td class="invest-esq"><div class="invest-rot">ONBOARDING</div><div class="invest-valor">${esc(fmtMoeda(contrato.valorTotal))}</div></td>
+  <td class="invest-dir"><div class="invest-dest">${qtdParcelas === 1 ? "Pagamento único" : `${qtdParcelas} pagamentos`}</div><div class="invest-det">Depois do onboarding, a remuneração é só variável: até ${esc(fmtNumeroBr(pctMaximo))}% do faturamento do mês, conforme a faixa atingida.</div></td>
+</tr></table>
+${tabelaOnboarding}</div>
+${p3("Não atingido o portão, as contratações previstas para a fase seguinte ficam suspensas até nova revisão de fase, sem prejuízo da continuidade dos demais serviços.")}
+${p3("As metas (apresentadas em reunião online e registrada) são direcionadores do objetivo, não significam imposição de cumprimento obrigatório e nem sujeitam o não atingimento a qualquer penalidade, podendo ser alteradas a qualquer tempo, sem prejuízo a ambas as partes.")}
+${marcos.length ? p3(`${marcos.length === 1 ? `É considerado 1 (um) marco principal, sendo ele o mês de ${esc(marcos[0])}` : `São considerados ${marcos.length} (${numeroInteiroExtenso(marcos.length)}) marcos principais, sendo eles os meses de ${esc(juntarComE(marcos))}`}.`) : ""}
+${p3(`A faixa é apurada mês a mês, de forma independente, sem compensação entre meses. Não há remuneração variável no mês em que o faturamento ficar abaixo de ${esc(fmtNumeroBr(faixas[0].min))}% da meta.`)}
+${p3("O percentual da faixa incide sobre o faturamento efetivamente realizado no mês, e não sobre o valor da meta. A remuneração é exclusivamente variável durante toda a vigência, exceto o valor acordado para onboarding.")}
+${p3(`<strong>Condições da CONTRATANTE.</strong> O atingimento das metas pressupõe que a CONTRATANTE: (a) entregue a DRE de ${esc(contrato.scaleDrePeriodo || "—")}, o custo dos projetos instalados e o regime tributário antes do início dos serviços; (b) aprove e custeie as contratações nos prazos do plano; (c) mantenha um gestor comercial interno que não seja o sócio; e (d) execute a operação, as compras, os projetos, a homologação e o pós-venda no ritmo das vendas. O descumprimento dessas condições será registrado na revisão de fase e poderá justificar a revisão das metas.`)}
+${p3("O CONTRATADO emitirá a nota fiscal correspondente a cada parcela preferencialmente até o dia 15 de cada mês, e o pagamento pela CONTRATANTE deverá ser realizado nas datas de vencimento indicadas acima, via depósito bancário na conta indicada pelo CONTRATADO.")}
+${p3("A prestação do serviço será de forma remota, através de reuniões semanais de preferência com horários fixos estabelecidos entre as partes, tanto para financeiro quanto comercial, e uma reunião de resultado mensal.")}
+${p3("As despesas de deslocamento, hospedagem e alimentação eventualmente necessárias para a prestação dos serviços deverão ser previamente autorizadas pela CONTRATANTE e serão reembolsadas mediante apresentação de comprovantes.")}
+${p3("Somente integrarão a base de cálculo da remuneração variável as vendas efetivamente concretizadas e cujos respectivos valores já tenham sido efetivamente recebidos pela CONTRATANTE dentro do mês de apuração.")}
+${p3("Uma vez apurada e paga, a remuneração variável não estará sujeita a qualquer tipo de estorno, dedução, glosa ou compensação em razão de erro operacional, atraso operacional, falha de sistema ou de processo interno, sendo de responsabilidade exclusiva da CONTRATANTE conferir e validar os valores apurados previamente ao respectivo pagamento.")}
+${p3("O atraso no pagamento de quaisquer dos valores previstos nesta cláusula sujeitará a CONTRATANTE à incidência de multa de 2% (dois por cento) sobre o valor em atraso, juros de mora de 1% (um por cento) ao mês, calculados pro rata die, e atualização monetária pelo IPCA (ou índice que vier a substituí-lo), sem prejuízo da exigibilidade integral da obrigação principal.")}
+
+<div class="bloco">${secao("04", "Obrigações das partes")}
+<h3>Obrigações do CONTRATADO</h3>
+${p("4.1.1", "Prestar os serviços contratados com alto grau de excelência técnica, adotando as melhores práticas de mercado em consultoria comercial, observando as diretrizes estratégicas estabelecidas pela CONTRATANTE e mantendo compromisso com a maximização de resultados.")}</div>
+${p("4.1.2", "Atuar de forma proativa na identificação de oportunidades de melhoria e inovação nos processos comerciais da CONTRATANTE, sugerindo ações estratégicas baseadas em análise de dados e tendências de mercado.")}
+${p("4.1.3", "Manter total confidencialidade sobre quaisquer informações estratégicas, operacionais e comerciais da CONTRATANTE, protegendo o sigilo dos dados a que tiver acesso, inclusive após o término do contrato, salvo mediante autorização expressa.")}
+${p("4.1.4", "Apresentar, conforme o requerido, relatórios analíticos e gerenciais periódicos sobre as atividades desenvolvidas, contemplando métricas de desempenho, impactos estratégicos e recomendações para aprimoramento contínuo das operações comerciais da CONTRATANTE.")}
+${p("4.1.5", "Disponibilizar suporte consultivo ao diretor comercial e demais profissionais envolvidos, sempre que necessário, garantindo alinhamento contínuo entre as diretrizes estratégicas e a execução prática.")}
+${p("4.1.6", "Garantir que os serviços sejam prestados com independência técnica, sem qualquer subordinação hierárquica à CONTRATANTE, resguardando o caráter consultivo e estratégico da prestação de serviços.")}
+${p("4.1.7", "Assegurar conformidade com todas as normas regulatórias aplicáveis e com os princípios éticos e de governança corporativa vigentes no mercado, garantindo que suas ações estejam alinhadas às boas práticas empresariais.")}
+<div class="bloco"><h3>Obrigações da CONTRATANTE</h3>
+${p("4.2.1", "Disponibilizar todas as informações, documentos e acessos necessários para que o CONTRATADO possa desenvolver suas atividades de forma eficaz e estratégica, garantindo fluidez na execução dos serviços.")}</div>
+${p("4.2.2", "Efetuar os pagamentos devidos nos prazos estabelecidos, conforme as condições acordadas, assegurando a previsibilidade e estabilidade financeira da relação contratual.")}
+${p("4.2.3", "Garantir um ambiente colaborativo, permitindo que o CONTRATADO tenha a autonomia necessária para sugerir e implementar melhorias estratégicas no âmbito da consultoria prestada.")}
+${p("4.2.4", "Envolver os gestores e profissionais-chave da área comercial nas ações estratégicas e recomendações apresentadas pelo CONTRATADO, assegurando que a consultoria tenha impacto efetivo na performance comercial da empresa.")}
+${p("4.2.5", "Manter diálogo contínuo com o CONTRATADO, fornecendo feedbacks e sinalizações estratégicas que possam contribuir para o aperfeiçoamento dos serviços prestados.")}
+${p("4.2.6", "Adotar as medidas cabíveis para a implementação das recomendações apresentadas pelo CONTRATADO, desde que compatíveis com os objetivos estratégicos da empresa, garantindo coerência e alinhamento entre a consultoria e a prática empresarial.")}
+
+<div class="bloco">${secao("05", "Confidencialidade")}
+${p("5.1", "O CONTRATADO reconhece que, no curso da prestação dos serviços objeto deste contrato, poderá ter acesso a informações estratégicas, comerciais, operacionais, financeiras, técnicas e de qualquer outra natureza relacionadas à CONTRATANTE, suas atividades, clientes, fornecedores, parceiros e demais partes interessadas, sejam elas verbais, escritas, eletrônicas ou de qualquer outro meio tangível ou intangível (\"Informações Confidenciais\").")}</div>
+${p("5.2", "O CONTRATADO se compromete a manter absoluto sigilo e confidencialidade sobre todas as Informações Confidenciais obtidas em razão deste contrato, comprometendo-se a:")}
+${alineas([
+  ["a", "Não divulgar, reproduzir, compartilhar ou permitir o acesso de terceiros às Informações Confidenciais, salvo mediante autorização prévia e expressa da CONTRATANTE;"],
+  ["b", "Não utilizar as Informações Confidenciais para qualquer fim que não seja estritamente necessário para a execução dos serviços previstos neste contrato;"],
+  ["c", "Adotar todas as medidas razoáveis e necessárias para resguardar a integridade e a segurança das Informações Confidenciais, incluindo medidas técnicas, administrativas e jurídicas compatíveis com as melhores práticas de mercado;"],
+  ["d", "Garantir que seus funcionários, colaboradores, sócios, consultores, subcontratados ou quaisquer terceiros que, porventura, tenham acesso às Informações Confidenciais, assumam o mesmo compromisso de sigilo e confidencialidade, sendo o CONTRATADO integralmente responsável por eventuais violações cometidas por esses agentes."]
+])}
+${p("5.3", "As obrigações de confidencialidade previstas nesta cláusula não se aplicarão às informações que:")}
+${alineas([
+  ["a", "Já eram de conhecimento público no momento da divulgação ou se tornarem publicamente disponíveis sem violação deste contrato;"],
+  ["b", "Forem comprovadamente desenvolvidas de forma independente pelo CONTRATADO, sem acesso às Informações Confidenciais da CONTRATANTE;"],
+  ["c", "Forem legalmente exigidas por determinação judicial, administrativa ou regulatória, hipótese em que o CONTRATADO deverá notificar a CONTRATANTE previamente e cooperar para minimizar a divulgação das informações na extensão permitida pela legislação aplicável."]
+])}
+${p("5.4", "O dever de confidencialidade permanecerá vigente durante toda a vigência do contrato e pelo prazo de 5 (cinco) anos após sua rescisão ou término, independentemente do motivo.")}
+${p("5.5", "Em caso de violação da presente cláusula, a CONTRATANTE poderá adotar todas as medidas legais cabíveis, incluindo, mas não se limitando, à rescisão imediata do contrato e à indenização por perdas e danos diretos e indiretos sofridos.")}
+
+<div class="bloco">${secao("06", "Rescisão")}
+${p("6.1", "O contrato poderá ser rescindido por qualquer das partes, a qualquer tempo, mediante:")}
+${alineas([
+  ["a", "notificação prévia, por escrito, com antecedência mínima de 30 (trinta) dias; e"],
+  ["b", "pagamento de multa rescisória equivalente à metade do que ainda seria devido até o final do contrato, tomando por base a média dos valores mensais recebidos, em conformidade analógica com o que prevê o art. 603 do Código Civil."]
+])}</div>
+${p("6.2", "O contrato será rescindido de pleno direito, independentemente de qualquer notificação ou interpelação judicial ou extrajudicial, nas seguintes hipóteses:")}
+${alineas([
+  ["a", "Inadimplemento de qualquer obrigação assumida neste contrato por uma das partes, caso a parte adimplente notifique a parte inadimplente, concedendo prazo razoável para a devida regularização, e esta não cumpra a obrigação no prazo estabelecido;"],
+  ["b", "Decretação de falência, recuperação judicial ou extrajudicial de qualquer das partes, que comprometa a capacidade de cumprimento do presente contrato;"],
+  ["c", "Ocorrência de caso fortuito ou força maior que inviabilize, de forma definitiva, a continuidade da prestação dos serviços e o cumprimento das obrigações contratuais;"],
+  ["d", "Qualquer violação de normas legais ou regulatórias aplicáveis que impactem diretamente a execução deste contrato e inviabilizem sua continuidade."]
+])}
+${p("6.3", "Na hipótese de rescisão antecipada imotivada por qualquer das partes, as obrigações pendentes de execução até a data efetiva da rescisão deverão ser cumpridas integralmente, salvo disposição expressa em contrário entre as partes.")}
+
+<div class="bloco">${secao("07", "Disposições gerais")}
+${p("7.1", "O CONTRATADO poderá utilizar profissionais terceirizados para a execução dos serviços, desde que previamente autorizados pela CONTRATANTE, permanecendo integralmente responsável pela qualidade, sigilo e cumprimento das obrigações assumidas neste contrato.")}</div>
+${p("7.2", "Para dirimir quaisquer questões oriundas deste contrato que não possam ser resolvidas de forma consensual, fica eleito o Foro da Comarca de Belém/PA, com renúncia expressa a qualquer outro, por mais privilegiado que seja.")}
+${p("7.3", "O presente contrato poderá ser formalizado e assinado eletronicamente, utilizando-se plataforma reconhecida no mercado que assegure a autenticidade, integridade e validade jurídica do documento, nos termos da legislação aplicável, incluindo, mas não se limitando, à Medida Provisória nº 2.200-2/2001 e ao Código Civil. As assinaturas eletrônicas das partes terão o mesmo valor legal das assinaturas manuscritas.")}
+
+<div class="fecho">
+${p("7.4", "E, por estarem justas e contratadas, as partes firmam o presente contrato, que passa a vigorar a partir da data de sua assinatura.")}
+<p class="data">Belém/PA, ${esc(dataExtenso(contrato.dataContrato || hojeStr()))}.</p>
+<table class="assinaturas"><tr>
+  <td><div class="ass-linha"><div class="ass-papel">CONTRATANTE</div>${assinaturaContratante}</div></td>
+  <td><div class="ass-linha"><div class="ass-papel">CONTRATADO</div><div class="ass-nome">BENEDITO JOÃO VIEGAS DE MATOS</div><div class="ass-info">CPF: 925.437.152-15</div></div></td>
+</tr></table>
+</div>
+
+</td></tr></tbody></table>
+</body></html>`;
+}
+
 // ═══ Contrato Fast Start ═══
 // Reproduz o "Contrato Fast Start.docx" (modelo recebido em 2026-10-19):
 // capa preta, cabeçalho com logo e rodapé com "Página X de N" em toda
@@ -2459,17 +2786,35 @@ ${clausulaComissaoExtra}
 // O logo vem como data URI (carregarLogoFastStart) porque o conversor
 // não enxerga o servidor local nem precisa depender do site no ar.
 const FAST_START_LOGO_URL = "fast-start-logo.png";
-let logoFastStartCache = null;
-async function carregarLogoFastStart() {
-  if (logoFastStartCache) return logoFastStartCache;
-  const blob = await fetch(FAST_START_LOGO_URL).then((r) => r.blob());
-  logoFastStartCache = await new Promise((resolve, reject) => {
+const imagensContratoCache = new Map();
+async function carregarImagemDataUri(url) {
+  if (imagensContratoCache.has(url)) return imagensContratoCache.get(url);
+  const blob = await fetch(url).then((r) => r.blob());
+  const dataUri = await new Promise((resolve, reject) => {
     const leitor = new FileReader();
     leitor.onload = () => resolve(leitor.result);
     leitor.onerror = reject;
     leitor.readAsDataURL(blob);
   });
-  return logoFastStartCache;
+  imagensContratoCache.set(url, dataUri);
+  return dataUri;
+}
+function carregarLogoFastStart() {
+  return carregarImagemDataUri(FAST_START_LOGO_URL);
+}
+// Imagens que cada modelo embute no PDF: Fast Start usa o logo do foguete;
+// o JM-Scale, a bússola (capa) e o lettering da marca (cabeçalho). Os
+// outros modelos da Jornada são só texto.
+async function carregarLogosContrato(contrato) {
+  if (produtoDe(contrato) === "fast_start") return carregarLogoFastStart();
+  if (contrato.tipoContrato === "jm_scale") {
+    const [bussola, lettering] = await Promise.all([
+      carregarImagemDataUri("logo_bussola.png"),
+      carregarImagemDataUri("tipografia_jornada_do_milhao.png")
+    ]);
+    return { bussola, lettering };
+  }
+  return null;
 }
 
 // Cláusula 3 e quadro "Investimento" do Fast Start. "À vista" é o texto
@@ -2871,8 +3216,41 @@ function lerFormularioContrato() {
     vigenciaMeses: parseInt(document.getElementById("mct-vigencia-meses").value, 10) || VIGENCIA_PADRAO_MESES,
     // Vazio = 60 kWp; "0" = sem limite de potência.
     comissaoKwp: document.getElementById("mct-comissao-kwp").value.trim() === "" ? 60
-      : parseMoeda(document.getElementById("mct-comissao-kwp").value)
+      : parseMoeda(document.getElementById("mct-comissao-kwp").value),
+    ...lerCamposScale()
   };
+}
+
+// ═══ JM-Scale (2026-12-17) ═══
+// Remuneração só variável: % do faturamento do mês conforme a faixa de
+// atingimento da meta. Faixa com os dois campos vazios é ignorada; abaixo
+// da primeira faixa a remuneração é 0%.
+const SCALE_FAIXAS_PADRAO = [{ min: 50, pct: 3 }, { min: 70, pct: 4 }, { min: 85, pct: 5 }];
+const SCALE_MARCOS_PADRAO = "abril, junho, agosto, novembro";
+function lerCamposScale() {
+  const faixas = [1, 2, 3].map((i) => ({
+    min: document.getElementById(`mct-scale-min-${i}`).value.trim(),
+    pct: document.getElementById(`mct-scale-pct-${i}`).value.trim()
+  })).filter((f) => f.min !== "" || f.pct !== "")
+    .map((f) => ({ min: parseMoeda(f.min), pct: parseMoeda(f.pct) }));
+  return {
+    scaleFaixas: faixas,
+    scaleMarcos: document.getElementById("mct-scale-marcos").value.trim(),
+    scaleDrePeriodo: document.getElementById("mct-scale-dre").value.trim(),
+    scaleNovosCanais: document.getElementById("mct-scale-canais").value.trim()
+  };
+}
+// Devolve o texto do erro, ou "" se as faixas e campos estão bons.
+function validarCamposScale(f) {
+  const faixas = f.scaleFaixas;
+  if (!faixas.length) return "Preencha ao menos uma faixa de remuneração do JM-Scale.";
+  for (let i = 0; i < faixas.length; i++) {
+    const { min, pct } = faixas[i];
+    if (!(min > 0) || !(pct > 0)) return `Faixa ${i + 1} do JM-Scale: preencha o atingimento mínimo e o percentual, os dois maiores que zero.`;
+    if (i > 0 && min <= faixas[i - 1].min) return "As faixas do JM-Scale precisam estar em ordem crescente de atingimento da meta.";
+  }
+  if (!f.scaleDrePeriodo) return "Informe o período da DRE que o cliente entrega antes de começar (ex: julho a novembro de 2026).";
+  return "";
 }
 
 function atualizarPreviewParcelas() {
@@ -2931,8 +3309,28 @@ document.getElementById("mct-forma").addEventListener("change", (e) => {
   }
   atualizarPreviewParcelas();
 });
+// Mostra o bloco de campos do tipo escolhido (comissão ou JM-Scale); no
+// Fast Start nenhum dos dois aparece.
+function aplicarTipoContrato() {
+  const ehFastStart = document.getElementById("mct-produto").value === "fast_start";
+  const tipo = document.getElementById("mct-tipo-contrato").value;
+  document.getElementById("mct-bloco-comissao").style.display = !ehFastStart && tipo === "consultoria_comissao" ? "block" : "none";
+  document.getElementById("mct-bloco-scale").style.display = !ehFastStart && tipo === "jm_scale" ? "block" : "none";
+}
+function limparCamposScale() {
+  SCALE_FAIXAS_PADRAO.forEach((f, i) => {
+    document.getElementById(`mct-scale-min-${i + 1}`).value = String(f.min);
+    document.getElementById(`mct-scale-pct-${i + 1}`).value = String(f.pct);
+  });
+  document.getElementById("mct-scale-marcos").value = SCALE_MARCOS_PADRAO;
+  document.getElementById("mct-scale-dre").value = "";
+  document.getElementById("mct-scale-canais").value = "";
+}
 document.getElementById("mct-tipo-contrato").addEventListener("change", (e) => {
-  document.getElementById("mct-bloco-comissao").style.display = e.target.value === "consultoria_comissao" ? "block" : "none";
+  // O JM-Scale é de 12 meses; só troca se a vigência ainda estiver no padrão.
+  const vigencia = document.getElementById("mct-vigencia-meses");
+  if (e.target.value === "jm_scale" && parseInt(vigencia.value, 10) === VIGENCIA_PADRAO_MESES) vigencia.value = 12;
+  aplicarTipoContrato();
 });
 
 // Preço de tabela do Fast Start (2026-10-19), só pra sugerir no formulário.
@@ -2962,7 +3360,7 @@ function aplicarProdutoContrato() {
   const valor = document.getElementById("mct-valor");
   document.getElementById("mct-bloco-tipo").style.display = ehFastStart ? "none" : "block";
   document.getElementById("mct-bloco-vigencia").style.display = ehFastStart ? "none" : "block";
-  document.getElementById("mct-bloco-comissao").style.display = !ehFastStart && document.getElementById("mct-tipo-contrato").value === "consultoria_comissao" ? "block" : "none";
+  aplicarTipoContrato();
   const permitidas = FORMAS_POR_PRODUTO[produto];
   forma.querySelectorAll("option").forEach((o) => {
     o.hidden = !permitidas.includes(o.value);
@@ -2979,7 +3377,8 @@ function limparFormularioContrato() {
   atualizarBlocoRepresentanteContrato();
   document.getElementById("mct-tipo-contrato").value = "padrao";
   document.getElementById("mct-vigencia-meses").value = VIGENCIA_PADRAO_MESES;
-  document.getElementById("mct-bloco-comissao").style.display = "none";
+  limparCamposScale();
+  aplicarTipoContrato();
   document.getElementById("mct-produto").value = "jornada";
   document.getElementById("mct-cartao-parcelas").value = 12;
   document.getElementById("mct-boleto-parcelas").value = BOLETO_PARCELAS_PADRAO;
@@ -3036,6 +3435,10 @@ async function gerarContrato() {
   if (!clienteSelecionado) { mostrarErro("Selecione um cliente da lista, ou clique em \"+ Criar cliente\" pra cadastrar um novo."); return; }
   const f = lerFormularioContrato();
   if (!f.valorTotal) { mostrarErro("Informe o valor total."); return; }
+  if (f.produto !== "fast_start" && f.tipoContrato === "jm_scale") {
+    const erroScale = validarCamposScale(f);
+    if (erroScale) { mostrarErro(erroScale); return; }
+  }
   if (f.forma === "personalizada" && f.parcelasPersonalizadas.some((p) => !p.valor || !p.vencimento)) {
     mostrarErro("Preencha valor e vencimento de todas as parcelas personalizadas.");
     return;
@@ -3097,6 +3500,10 @@ async function gerarContrato() {
     const dataContrato = document.getElementById("mct-data-contrato").value || hojeStr();
     const ehFastStart = f.produto === "fast_start";
     const ehComissao = !ehFastStart && f.tipoContrato === "consultoria_comissao";
+    const ehScale = !ehFastStart && f.tipoContrato === "jm_scale";
+    const camposScale = ehScale
+      ? { scaleFaixas: f.scaleFaixas, scaleMarcos: f.scaleMarcos, scaleDrePeriodo: f.scaleDrePeriodo, scaleNovosCanais: f.scaleNovosCanais }
+      : {};
     const contratoRef = await addDoc(collection(db, "contratos"), {
       oportunidadeId: pendingContratoOportunidadeId || null,
       clienteId: cliente.id, clienteNome: cliente.nome,
@@ -3108,6 +3515,7 @@ async function gerarContrato() {
       tipoContrato: ehFastStart ? null : f.tipoContrato,
       vigenciaMeses: ehFastStart ? null : f.vigenciaMeses,
       ...(ehComissao ? { comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp } : {}),
+      ...camposScale,
       // A taxa fica gravada no contrato: se a tabela da maquininha mudar
       // depois, o histórico continua mostrando o que foi cobrado na época.
       ...(f.forma === "cartao" ? { taxaCartaoPct: taxaCartao(f.numParcelas), valorLiquidoCartao: parcelasCalc[0].valor } : {}),
@@ -3152,12 +3560,15 @@ async function gerarContrato() {
     pendingContratoEtapaFechamentoId = null;
     mostrarToast("Contrato criado.");
 
-    gerarPdfContratoEmSegundoPlano(contratoRef.id, cliente.nome, f.produto, (logo) => montarHtmlContrato(
+    const contratoParaPdf = {
+      valorTotal: f.valorTotal, formaPagamento: f.forma, valorEntrada: f.valorEntrada, numParcelas: f.numParcelas, dataContrato,
+      produto: f.produto, tipoContrato: ehFastStart ? null : f.tipoContrato, vigenciaMeses: f.vigenciaMeses,
+      comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp,
+      ...camposScale
+    };
+    gerarPdfContratoEmSegundoPlano(contratoRef.id, cliente.nome, contratoParaPdf, (logo) => montarHtmlContrato(
       clienteParaPdf,
-      {
-        valorTotal: f.valorTotal, formaPagamento: f.forma, valorEntrada: f.valorEntrada, numParcelas: f.numParcelas, dataContrato,
-        produto: f.produto, tipoContrato: f.tipoContrato, vigenciaMeses: f.vigenciaMeses, comissaoPct: f.comissaoPct, comissaoPiso: f.comissaoPiso, comissaoKwp: f.comissaoKwp
-      },
+      contratoParaPdf,
       parcelasCalc,
       logo
     ));
@@ -3169,11 +3580,11 @@ async function gerarContrato() {
 // Roda depois que o modal já fechou — por isso não é "await"ado por
 // gerarContrato(). O pequeno atraso antes do "Gerando PDF..." é só pra dar
 // tempo do toast "Contrato criado." aparecer antes de ser substituído.
-async function gerarPdfContratoEmSegundoPlano(contratoId, clienteNome, produto, montarHtml) {
+async function gerarPdfContratoEmSegundoPlano(contratoId, clienteNome, contrato, montarHtml) {
   await new Promise((resolve) => setTimeout(resolve, 1500));
   mostrarToast(`Gerando PDF do contrato de ${clienteNome}...`);
   try {
-    const logo = produto === "fast_start" ? await carregarLogoFastStart() : null;
+    const logo = await carregarLogosContrato(contrato);
     const resp = await chamarAppsScript("gerarContratoPDF", { html: montarHtml(logo), clienteNome });
     await updateDoc(doc(db, "contratos", contratoId), { pdfUrl: resp.url, pdfFileId: resp.fileId || null });
     mostrarToast(`PDF do contrato de ${clienteNome} criado.`);
@@ -3336,7 +3747,7 @@ function abrirDetalheContrato(id) {
   const links = linksPdfDrive(c.pdfFileId);
   const campos = [
     ["Produto", esc(PRODUTOS[produtoDe(c)])],
-    ...(produtoDe(c) === "jornada" ? [["Tipo de contrato", c.tipoContrato === "consultoria_comissao" ? "Consultoria com comissão variável" : "Padrão — Assessoria Empresarial"]] : []),
+    ...(produtoDe(c) === "jornada" ? [["Tipo de contrato", TIPOS_CONTRATO[c.tipoContrato] || TIPOS_CONTRATO.padrao]] : []),
     ...(produtoDe(c) === "jornada" ? [["Vigência", esc(prazoContratoTexto(c.vigenciaMeses))]] : []),
     ["Valor total", esc(fmtMoeda(c.valorTotal))],
     ["Forma de pagamento", esc(descricaoFormaPagamento(c.formaPagamento, c.valorEntrada, c.numParcelas))],
@@ -3351,6 +3762,13 @@ function abrirDetalheContrato(id) {
   if (c.tipoContrato === "consultoria_comissao") {
     const baseComissao = c.comissaoPiso === 0 ? "sobre todo o faturamento novo" : `sobre o que exceder ${esc(fmtMoeda(c.comissaoPiso ?? 400000))}/mês`;
     campos.push(["Comissão variável", `${esc(String(c.comissaoPct ?? 4))}% ${baseComissao} (${c.comissaoKwp === 0 ? "sem limite de kWp" : `projetos até ${esc(String(c.comissaoKwp ?? 60))} kWp`})`]);
+  }
+  if (c.tipoContrato === "jm_scale") {
+    const faixas = c.scaleFaixas || SCALE_FAIXAS_PADRAO;
+    campos.push(["Remuneração variável", faixasScaleTexto(faixas).map((f) => `${esc(f.faixa)}: <strong>${esc(f.pct)}</strong>`).join("<br>")]);
+    if (c.scaleMarcos) campos.push(["Marcos principais", esc(c.scaleMarcos)]);
+    campos.push(["DRE a entregar", esc(c.scaleDrePeriodo || "—")]);
+    if (c.scaleNovosCanais) campos.push(["Novos canais", esc(c.scaleNovosCanais)]);
   }
   if (links) {
     campos.push(["PDF", `<iframe src="${esc(links.preview)}" style="width:100%;height:340px;border:1px solid var(--line);border-radius:8px;background:#fff;"></iframe>
@@ -3402,7 +3820,7 @@ async function gerarPdfContratoExistente(id) {
   const cliente = STATE.clientes.find((x) => x.id === c.clienteId) || { nome: c.clienteNome };
   const parcelasDoContrato = STATE.parcelas.filter((p) => p.contratoId === id).sort((a, b) => a.numero - b.numero);
   try {
-    const logo = produtoDe(c) === "fast_start" ? await carregarLogoFastStart() : null;
+    const logo = await carregarLogosContrato(c);
     const resp = await chamarAppsScript("gerarContratoPDF", {
       html: montarHtmlContrato(cliente, c, parcelasDoContrato, logo),
       clienteNome: c.clienteNome
