@@ -2527,6 +2527,9 @@ ${(parcelas || []).map((pc) => `<tr><td>${esc(rotuloParcela(pc))}</td><td>${esc(
 ${linhasFaixas.map((l, i) => `<tr class="${i === linhasFaixas.length - 1 ? "topo" : ""}"><td>${esc(l.faixa)}</td><td class="dir pct">${esc(l.pct)}</td></tr>`).join("")}
 </tbody></table>`;
   const qtdParcelas = (parcelas || []).length;
+  // Sem valor fixo (total zero): some a cláusula do onboarding e o texto
+  // deixa de falar em parcela e vencimento.
+  const semOnboarding = !(Number(contrato.valorTotal) > 0) || !qtdParcelas;
 
   const assinaturaContratante = ehPj
     ? `<div class="ass-nome">${nomeCliente}</div>
@@ -2687,19 +2690,21 @@ ${p("2.2", "O contrato poderá ser prorrogado por igual período, mediante acord
 <div class="bloco">${secao("03", "Remuneração e condições de pagamento")}
 ${p3(`Pela prestação dos serviços, a CONTRATANTE pagará ao CONTRATADO remuneração variável mensal de até ${esc(percentualComExtenso(pctMaximo))} sobre o faturamento do mês, definida pelo percentual de atingimento da meta mensal de faturamento (vendas da CONTRATANTE ao cliente final), conforme direcionador abaixo:`)}
 ${tabelaFaixas}</div>
-<div class="bloco">${p3("Para o início da operação, fica definido o pagamento inicial de onboarding, conforme os seguintes detalhes:")}
+${semOnboarding ? "" : `<div class="bloco">${p3("Para o início da operação, fica definido o pagamento inicial de onboarding, conforme os seguintes detalhes:")}
 <table class="invest"><tr>
   <td class="invest-esq"><div class="invest-rot">ONBOARDING</div><div class="invest-valor">${esc(fmtMoeda(contrato.valorTotal))}</div></td>
   <td class="invest-dir"><div class="invest-dest">${qtdParcelas === 1 ? "Pagamento único" : `${qtdParcelas} pagamentos`}</div><div class="invest-det">Depois do onboarding, a remuneração é só variável: até ${esc(fmtNumeroBr(pctMaximo))}% do faturamento do mês, conforme a faixa atingida.</div></td>
 </tr></table>
-${tabelaOnboarding}</div>
+${tabelaOnboarding}</div>`}
 ${p3("Não atingido o portão, as contratações previstas para a fase seguinte ficam suspensas até nova revisão de fase, sem prejuízo da continuidade dos demais serviços.")}
 ${p3("As metas (apresentadas em reunião online e registrada) são direcionadores do objetivo, não significam imposição de cumprimento obrigatório e nem sujeitam o não atingimento a qualquer penalidade, podendo ser alteradas a qualquer tempo, sem prejuízo a ambas as partes.")}
 ${marcos.length ? p3(`${marcos.length === 1 ? `É considerado 1 (um) marco principal, sendo ele o mês de ${esc(marcos[0])}` : `São considerados ${marcos.length} (${numeroInteiroExtenso(marcos.length)}) marcos principais, sendo eles os meses de ${esc(juntarComE(marcos))}`}.`) : ""}
 ${p3(`A faixa é apurada mês a mês, de forma independente, sem compensação entre meses. Não há remuneração variável no mês em que o faturamento ficar abaixo de ${esc(fmtNumeroBr(faixas[0].min))}% da meta.`)}
-${p3("O percentual da faixa incide sobre o faturamento efetivamente realizado no mês, e não sobre o valor da meta. A remuneração é exclusivamente variável durante toda a vigência, exceto o valor acordado para onboarding.")}
+${p3(`O percentual da faixa incide sobre o faturamento efetivamente realizado no mês, e não sobre o valor da meta. A remuneração é exclusivamente variável durante toda a vigência${semOnboarding ? "" : ", exceto o valor acordado para onboarding"}.`)}
 ${p3(`<strong>Condições da CONTRATANTE.</strong> O atingimento das metas pressupõe que a CONTRATANTE: (a) entregue a DRE de ${esc(contrato.scaleDrePeriodo || "—")}, o custo dos projetos instalados e o regime tributário antes do início dos serviços; (b) aprove e custeie as contratações nos prazos do plano; (c) mantenha um gestor comercial interno que não seja o sócio; e (d) execute a operação, as compras, os projetos, a homologação e o pós-venda no ritmo das vendas. O descumprimento dessas condições será registrado na revisão de fase e poderá justificar a revisão das metas.`)}
-${p3("O CONTRATADO emitirá a nota fiscal correspondente a cada parcela preferencialmente até o dia 15 de cada mês, e o pagamento pela CONTRATANTE deverá ser realizado nas datas de vencimento indicadas acima, via depósito bancário na conta indicada pelo CONTRATADO.")}
+${p3(semOnboarding
+  ? "O CONTRATADO emitirá a nota fiscal correspondente à remuneração variável de cada mês preferencialmente até o dia 15 do mês seguinte ao de apuração, e o pagamento pela CONTRATANTE deverá ser realizado via depósito bancário na conta indicada pelo CONTRATADO."
+  : "O CONTRATADO emitirá a nota fiscal correspondente a cada parcela preferencialmente até o dia 15 de cada mês, e o pagamento pela CONTRATANTE deverá ser realizado nas datas de vencimento indicadas acima, via depósito bancário na conta indicada pelo CONTRATADO.")}
 ${p3("A prestação do serviço será de forma remota, através de reuniões semanais de preferência com horários fixos estabelecidos entre as partes, tanto para financeiro quanto comercial, e uma reunião de resultado mensal.")}
 ${p3("As despesas de deslocamento, hospedagem e alimentação eventualmente necessárias para a prestação dos serviços deverão ser previamente autorizadas pela CONTRATANTE e serão reembolsadas mediante apresentação de comprovantes.")}
 ${p3("Somente integrarão a base de cálculo da remuneração variável as vendas efetivamente concretizadas e cujos respectivos valores já tenham sido efetivamente recebidos pela CONTRATANTE dentro do mês de apuração.")}
@@ -3211,6 +3216,7 @@ function lerParcelasPersonalizadasForm() {
 }
 
 function descricaoFormaPagamento(forma, valorEntrada, numParcelas) {
+  if (forma === FORMA_SEM_VALOR_FIXO) return "Sem valor fixo (só remuneração variável)";
   if (forma === "avista") return "À vista";
   if (forma === "cartao") return numParcelas > 1 ? `Cartão de crédito em ${numParcelas}x sem juros` : "Cartão de crédito à vista";
   if (forma === "boleto") return `Boleto bancário em ${numParcelas}x`;
@@ -3267,6 +3273,12 @@ function lerCamposScale() {
     scaleNovosCanais: document.getElementById("mct-scale-canais").value.trim()
   };
 }
+// Total zero no JM-Scale = sem onboarding: o contrato sai só com os
+// percentuais e não gera parcela. Nos outros tipos, zero continua erro.
+const FORMA_SEM_VALOR_FIXO = "sem_valor_fixo";
+function scaleSemValorFixo(f) {
+  return f.produto !== "fast_start" && f.tipoContrato === "jm_scale" && !f.valorTotal;
+}
 // Devolve o texto do erro, ou "" se as faixas e campos estão bons.
 function validarCamposScale(f) {
   const faixas = f.scaleFaixas;
@@ -3293,7 +3305,12 @@ function atualizarPreviewParcelas() {
   if (f.forma === "personalizada" && document.activeElement !== document.getElementById("mct-valor")) {
     document.getElementById("mct-valor").value = f.valorTotal ? String(f.valorTotal.toFixed(2)).replace(".", ",") : "";
   }
-  if (!f.valorTotal) { document.getElementById("mct-preview-parcelas").textContent = ""; return; }
+  if (!f.valorTotal) {
+    document.getElementById("mct-preview-parcelas").textContent = scaleSemValorFixo(f)
+      ? "Sem valor fixo: o contrato sai só com a remuneração variável, sem cláusula de onboarding e sem parcelas no sistema."
+      : "";
+    return;
+  }
   const parcelas = calcularParcelas(f.valorTotal, f.forma, f.valorEntrada, f.numParcelas, f.diaVencimento, f.dataPrimeira, f.parcelasPersonalizadas);
   let texto;
   if (f.forma === "avista") texto = `À vista: ${fmtMoeda(parcelas[0].valor)} em ${fmtData(parcelas[0].vencimento)}.`;
@@ -3477,11 +3494,15 @@ async function gerarContrato() {
   const clienteSelecionado = comboContrato.clienteSelecionado;
   if (!clienteSelecionado) { mostrarErro("Selecione um cliente da lista, ou clique em \"+ Criar cliente\" pra cadastrar um novo."); return; }
   const f = lerFormularioContrato();
-  if (!f.valorTotal) { mostrarErro("Informe o valor total."); return; }
+  const semValorFixo = scaleSemValorFixo(f);
+  if (!f.valorTotal && !semValorFixo) { mostrarErro("Informe o valor total."); return; }
   if (f.produto !== "fast_start" && f.tipoContrato === "jm_scale") {
     const erroScale = validarCamposScale(f);
     if (erroScale) { mostrarErro(erroScale); return; }
   }
+  // JM-Scale com total zero: contrato só de remuneração variável, sem
+  // nenhuma parcela no sistema (pedido de 2026-12-17).
+  if (semValorFixo) Object.assign(f, { forma: FORMA_SEM_VALOR_FIXO, numParcelas: 0, valorEntrada: 0, parcelasPersonalizadas: [] });
   if (f.forma === "personalizada" && f.parcelasPersonalizadas.some((p) => !p.valor || !p.vencimento)) {
     mostrarErro("Preencha valor e vencimento de todas as parcelas personalizadas.");
     return;
@@ -3504,7 +3525,7 @@ async function gerarContrato() {
   if (clienteEhPj && !representanteNomeContrato) { mostrarErro("Nome do representante legal é obrigatório pra CNPJ."); return; }
   if (clienteEhPj && !representanteCpfContrato) { mostrarErro("CPF do representante legal é obrigatório pra CNPJ."); return; }
 
-  const parcelasCalc = calcularParcelas(f.valorTotal, f.forma, f.valorEntrada, f.numParcelas, f.diaVencimento, f.dataPrimeira, f.parcelasPersonalizadas);
+  const parcelasCalc = semValorFixo ? [] : calcularParcelas(f.valorTotal, f.forma, f.valorEntrada, f.numParcelas, f.diaVencimento, f.dataPrimeira, f.parcelasPersonalizadas);
 
   try {
     // Pré-preenchido a partir de uma oportunidade sem clienteId (dado
@@ -3655,6 +3676,7 @@ document.getElementById("contr-busca").addEventListener("input", (e) => {
 });
 
 function formaPagamentoLabel(c) {
+  if (c.formaPagamento === FORMA_SEM_VALOR_FIXO) return "Só variável";
   if (c.formaPagamento === "cartao") return `Cartão ${c.numParcelas}x`;
   if (c.formaPagamento === "boleto") return `Boleto ${c.numParcelas}x`;
   return c.formaPagamento === "avista" ? "À vista" : c.formaPagamento === "personalizada" ? `${c.numParcelas}x personalizadas` : `Entrada + ${c.numParcelas}x`;
