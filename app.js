@@ -3145,8 +3145,35 @@ function adicionarParcelaPersonalizada(valor, vencimento) {
 // Benedito pediu esse padrão específico (2 parcelas de 4.000, 2 de 5.000,
 // 2 de 6.000); a pessoa edita valor/vencimento de qualquer linha depois.
 const VALORES_PADRAO_PARCELAS_PERSONALIZADAS = [4000, 4000, 5000, 5000, 6000, 6000];
+// JM-Scale (2026-12-17): onboarding padrão de 10 mil em 4 x 2.500. Antes
+// ele herdava o padrão acima e o total aparecia como 30 mil.
+const VALORES_PADRAO_ONBOARDING_SCALE = [2500, 2500, 2500, 2500];
+function valoresPadraoParcelasPersonalizadas() {
+  const ehScale = document.getElementById("mct-produto").value !== "fast_start" && document.getElementById("mct-tipo-contrato").value === "jm_scale";
+  return ehScale ? VALORES_PADRAO_ONBOARDING_SCALE : VALORES_PADRAO_PARCELAS_PERSONALIZADAS;
+}
+// As linhas ainda são exatamente um dos padrões (ninguém mexeu nos valores)?
+function parcelasPersonalizadasSaoPadrao() {
+  const valores = lerParcelasPersonalizadasForm().map((p) => p.valor);
+  return [VALORES_PADRAO_PARCELAS_PERSONALIZADAS, VALORES_PADRAO_ONBOARDING_SCALE]
+    .some((padrao) => padrao.length === valores.length && padrao.every((v, i) => v === valores[i]));
+}
+// "Valor total" digitado com parcelas personalizadas: divide igual entre as
+// linhas que já existem (a última absorve o arredondamento). Os valores de
+// cada linha continuam editáveis depois.
+function distribuirTotalNasParcelasPersonalizadas(total) {
+  if (!document.querySelector("#mct-parcelas-personalizadas-lista .parcela-personalizada-linha")) {
+    adicionarParcelaPersonalizada("", proximaDataSugeridaParcelaPersonalizada());
+  }
+  const campos = [...document.querySelectorAll("#mct-parcelas-personalizadas-lista .mpp-valor")];
+  const valorParcela = Math.floor((total / campos.length) * 100) / 100;
+  campos.forEach((campo, i) => {
+    const valor = i === campos.length - 1 ? Math.round((total - valorParcela * (campos.length - 1)) * 100) / 100 : valorParcela;
+    campo.value = total > 0 ? valor.toFixed(2).replace(".", ",") : "";
+  });
+}
 function preencherPadraoParcelasPersonalizadas() {
-  VALORES_PADRAO_PARCELAS_PERSONALIZADAS.forEach((valor) => {
+  valoresPadraoParcelasPersonalizadas().forEach((valor) => {
     adicionarParcelaPersonalizada(String(valor.toFixed(2)).replace(".", ","), proximaDataSugeridaParcelaPersonalizada());
   });
 }
@@ -3263,7 +3290,7 @@ function atualizarPreviewParcelas() {
   document.getElementById("mct-bloco-boleto").style.display = ehBoleto ? "flex" : "none";
   document.getElementById("mct-primeiraparcela-rotulo").textContent = ehCartao ? "Data do recebimento do cartão" : ehBoleto ? "Vencimento do 1º boleto" : "Data da 1ª parcela";
   const f = lerFormularioContrato();
-  if (f.forma === "personalizada") {
+  if (f.forma === "personalizada" && document.activeElement !== document.getElementById("mct-valor")) {
     document.getElementById("mct-valor").value = f.valorTotal ? String(f.valorTotal.toFixed(2)).replace(".", ",") : "";
   }
   if (!f.valorTotal) { document.getElementById("mct-preview-parcelas").textContent = ""; return; }
@@ -3286,6 +3313,14 @@ function atualizarPreviewParcelas() {
   });
   document.getElementById(id).addEventListener("change", atualizarPreviewParcelas);
 });
+document.getElementById("mct-valor").addEventListener("input", (e) => {
+  if (document.getElementById("mct-forma").value !== "personalizada") return;
+  distribuirTotalNasParcelasPersonalizadas(parseMoeda(e.target.value));
+  atualizarPreviewParcelas();
+});
+document.getElementById("mct-valor").addEventListener("blur", () => {
+  if (document.getElementById("mct-forma").value === "personalizada") atualizarPreviewParcelas();
+});
 // Enquanto true, "entrada" e "nº de parcelas" ainda não foram editados à
 // mão — o sistema pode continuar sugerindo entrada = 1/6 do valor total e
 // 5 parcelas (6 pagamentos iguais no total) sempre que o valor mudar.
@@ -3303,7 +3338,7 @@ document.getElementById("mct-forma").addEventListener("change", (e) => {
   const forma = e.target.value;
   document.getElementById("mct-linha-parcelamento").style.display = forma === "entrada_parcelas" ? "flex" : "none";
   document.getElementById("mct-bloco-personalizadas").style.display = forma === "personalizada" ? "block" : "none";
-  document.getElementById("mct-valor").readOnly = forma === "personalizada";
+  document.getElementById("mct-valor").readOnly = false;
   if (forma === "personalizada" && !document.querySelectorAll("#mct-parcelas-personalizadas-lista .parcela-personalizada-linha").length) {
     preencherPadraoParcelasPersonalizadas();
   }
@@ -3331,6 +3366,14 @@ document.getElementById("mct-tipo-contrato").addEventListener("change", (e) => {
   const vigencia = document.getElementById("mct-vigencia-meses");
   if (e.target.value === "jm_scale" && parseInt(vigencia.value, 10) === VIGENCIA_PADRAO_MESES) vigencia.value = 12;
   aplicarTipoContrato();
+  const forma = document.getElementById("mct-forma");
+  if (forma.value === "personalizada" && parcelasPersonalizadasSaoPadrao()) {
+    limparParcelasPersonalizadas();
+    preencherPadraoParcelasPersonalizadas();
+  } else if (e.target.value === "jm_scale" && !parseMoeda(document.getElementById("mct-valor").value)) {
+    forma.value = "personalizada";
+    forma.dispatchEvent(new Event("change"));
+  }
 });
 
 // Preço de tabela do Fast Start (2026-10-19), só pra sugerir no formulário.
