@@ -3729,6 +3729,10 @@ function statusAssinaturaDe(c) {
   if (!c.autentiqueDocId && !c.linkAssinatura) return "sem_envio";
   return LABEL_STATUS_ASSINATURA[c.statusAssinatura] ? c.statusAssinatura : "enviado";
 }
+// Contrato cancelado não espera mais assinatura de ninguém.
+function aguardaAssinatura(c) {
+  return statusContrato(c) === "ativo" && ["enviado", "visualizado"].includes(statusAssinaturaDe(c));
+}
 function canalAssinaturaDe(c) {
   if (c.canalAssinatura) return c.canalAssinatura;
   const cliente = STATE.clientes.find((x) => x.id === c.clienteId);
@@ -3825,10 +3829,8 @@ function renderTabelaContratos() {
   // Filtro de assinatura antes da situação: os cards de ativos e inativos
   // contam os dois lados mesmo com o filtro de situação ligado.
   const fAss = STATE.filtroAssinaturaContratos;
-  const daAssinatura = fAss === "todas" ? daBusca : daBusca.filter((c) => {
-    const st = statusAssinaturaDe(c);
-    return fAss === "aguardando" ? ["enviado", "visualizado"].includes(st) : st === fAss;
-  });
+  const daAssinatura = fAss === "todas" ? daBusca
+    : daBusca.filter((c) => fAss === "aguardando" ? aguardaAssinatura(c) : statusAssinaturaDe(c) === fAss);
   const contratosAtivos = daAssinatura.filter((c) => situacaoContrato(c).ativo);
   const contratosInativos = daAssinatura.filter((c) => !situacaoContrato(c).ativo);
   const fSit = STATE.filtroSituacaoContratos;
@@ -3839,7 +3841,7 @@ function renderTabelaContratos() {
   const parcelasVisiveis = STATE.parcelas.filter((p) => idsVisiveis.has(p.contratoId));
   const parcelasVencidas = parcelasVisiveis.filter((p) => p.status === "esperado" && p.vencimento && p.vencimento < hoje);
   const somar = (lista) => lista.reduce((s, p) => s + (Number(p.valor) || 0), 0);
-  const aguardando = contratosVisiveis.filter((c) => ["enviado", "visualizado"].includes(statusAssinaturaDe(c)));
+  const aguardando = contratosVisiveis.filter(aguardaAssinatura);
   const cancelados = contratosInativos.filter((c) => statusContrato(c) === "cancelado").length;
 
   const nomeClienteDaParcela = (p) => { const c = STATE.contratos.find((x) => x.id === p.contratoId); return c ? c.clienteNome : "—"; };
