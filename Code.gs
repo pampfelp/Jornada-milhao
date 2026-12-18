@@ -301,10 +301,13 @@ function acaoEnviarParaAssinatura_(fileId, clienteNome, clienteEmail, nomeDocume
   }
   var documento = json.data && json.data.createDocument;
   if (!documento) return { ok: false, erro: "Autentique não retornou o documento criado." };
-  // A lista pode trazer também a conta dona do token; sem e-mail, o link
-  // do cliente é a assinatura sem e-mail (mesmo filtro do Fast Start).
+  // A lista traz também a conta dona do token, e ela vem primeiro (conferido
+  // em 12 contratos reais, 2026-12-18): com e-mail, o cliente é achado pelo
+  // e-mail; sem e-mail, é a assinatura sem e-mail (mesmo filtro do Fast Start).
   var assinaturas = documento.signatures || [];
-  var assinatura = (clienteEmail ? assinaturas[0]
+  var emailAlvo = String(clienteEmail || "").trim().toLowerCase();
+  var assinatura = (clienteEmail
+    ? assinaturas.filter(function (s) { return String(s.email || "").toLowerCase() === emailAlvo; })[0]
     : assinaturas.filter(function (s) { return !s.email && s.link && s.link.short_link; })[0]) || {};
   if (!clienteEmail && !assinatura.link) return { ok: false, erro: "A Autentique não devolveu o link de assinatura." };
 
@@ -343,7 +346,7 @@ function acaoStatusAssinaturas_(itens) {
       var assinaturas = (doc.signatures || []).filter(function (s) {
         return !dono || String(s.email || "").toLowerCase() !== dono;
       });
-      var email = String(item.email || "").toLowerCase();
+      var email = String(item.email || "").trim().toLowerCase();
       var dele = (item.publicId && assinaturas.filter(function (s) { return s.public_id === item.publicId; })[0])
         || (email && assinaturas.filter(function (s) { return String(s.email || "").toLowerCase() === email; })[0])
         || (!email && assinaturas.filter(function (s) { return !s.email; })[0])
