@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amigo de chocolate</title>
+<meta name="description" content="Sorteio do amigo de chocolate da Jornada do Milhão. Escolha seu nome e descubra quem você tirou.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#2a160f;--choc:#4a2a1c;--milk:#6b3f2a;--line:#7d4b33;--ink:#fbeee4;--soft:#d9bfae;--gold:#f0bd4f;--gold2:#c98f22;--pink:#f27a9a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:17px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:24px 18px 56px}
+h1{font:400 clamp(34px,8vw,50px)/1.05 "Bowlby One",Impact,sans-serif;margin:8px 0 4px;color:var(--gold)}
+h2{font:400 24px/1.15 "Bowlby One",Impact,sans-serif;margin:0 0 10px}
+.sub{color:var(--soft);margin:0 0 20px;font-weight:700}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:16px;align-items:center}
+.hero svg{width:100%;height:auto}
+.card{background:var(--choc);border:2px solid var(--line);border-radius:18px;padding:20px;margin-top:18px}
+p{margin:0 0 12px}
+.muted{color:var(--soft);font-size:15px}
+button{font:800 17px/1.2 Nunito,sans-serif;border:0;border-radius:14px;padding:14px 18px;min-height:48px;cursor:pointer;color:#2a160f;background:var(--gold)}
+button:hover{background:#ffd06a}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+button.ghost{background:transparent;color:var(--ink);border:2px solid var(--line)}
+button.ghost:hover{border-color:var(--gold)}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.names{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.names button{background:var(--milk);color:var(--ink);border:2px solid var(--line);text-align:left}
+.names button:hover{border-color:var(--gold);background:var(--milk)}
+textarea,input{width:100%;font:16px/1.5 Nunito,sans-serif;color:var(--ink);background:#1d0f0a;border:2px solid var(--line);border-radius:12px;padding:12px}
+textarea{min-height:220px;resize:vertical}
+.wrap{position:relative;margin:18px 0 6px;border-radius:16px;overflow:hidden;background:linear-gradient(135deg,var(--gold),var(--gold2));color:#2a160f;text-align:center;padding:26px 16px}
+.wrap small{display:block;font-weight:800;font-size:14px;opacity:.8}
+.wrap strong{display:block;font:400 clamp(30px,8vw,44px)/1.1 "Bowlby One",Impact,sans-serif;margin-top:6px;overflow-wrap:anywhere}
+.link{font-size:14px;word-break:break-all;background:#1d0f0a;border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+.err{color:var(--pink);font-weight:800}
+.ind{display:grid;gap:8px;margin-top:10px}
+.ind div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:#1d0f0a;border-radius:12px;padding:8px 10px}
+.ind button{padding:8px 12px;min-height:40px;font-size:15px}
+details summary{cursor:pointer;font-weight:800;color:var(--gold);min-height:44px;display:flex;align-items:center}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--gold);color:#2a160f;font-weight:800;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+footer{margin-top:28px;color:var(--soft);font-size:13px;text-align:center}
+@media(max-width:480px){.hero{grid-template-columns:minmax(0,1fr) 96px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div>
+      <h1>Amigo de chocolate</h1>
+      <p class="sub">Jornada do Milhão</p>
+    </div>
+    <svg viewBox="0 0 150 120" aria-hidden="true">
+      <rect x="10" y="14" width="130" height="92" rx="10" fill="#5a3322"/>
+      <g fill="#6f402b" stroke="#3a1f14" stroke-width="2">
+        <rect x="18" y="22" width="34" height="34" rx="4"/><rect x="58" y="22" width="34" height="34" rx="4"/>
+        <rect x="18" y="62" width="34" height="34" rx="4"/><rect x="58" y="62" width="34" height="34" rx="4"/>
+      </g>
+      <path d="M96 10h48v100H96l6-12-6-12 6-12-6-12 6-12-6-12 6-12z" fill="#f0bd4f"/>
+      <path d="M96 10h48v100H96l6-12-6-12 6-12-6-12 6-12-6-12 6-12z" fill="none" stroke="#c98f22" stroke-width="2"/>
+      <text x="122" y="66" text-anchor="middle" font-family="Bowlby One,Impact,sans-serif" font-size="20" fill="#2a160f">JM</text>
+    </svg>
+  </header>
+  <section id="app"></section>
+  <footer>Sorteio feito uma vez só, na hora em que o link foi gerado. Ninguém tira a si mesmo e ninguém é tirado duas vezes.</footer>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+{
+const app = document.getElementById('app');
+const KEY = 'jm-chocolate';
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// Codifica o sorteio no link. Embaralha os bytes para o resultado não ficar legível de cara.
+const MASK = 'jornada-do-milhao-chocolate';
+function encode(obj){
+  const b = new TextEncoder().encode(JSON.stringify(obj));
+  const x = b.map((v,i) => v ^ MASK.charCodeAt(i % MASK.length));
+  let s = ''; x.forEach(v => s += String.fromCharCode(v));
+  return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function decode(str){
+  const s = atob(str.replace(/-/g,'+').replace(/_/g,'/'));
+  const b = Uint8Array.from(s, (c,i) => c.charCodeAt(0) ^ MASK.charCodeAt(i % MASK.length));
+  return JSON.parse(new TextDecoder().decode(b));
+}
+
+// Permutação aleatória sem ninguém apontando para si mesmo.
+function derange(n){
+  const rnd = k => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % k; };
+  for(;;){
+    const p = [...Array(n).keys()];
+    for(let i = n - 1; i > 0; i--){ const j = rnd(i + 1); [p[i], p[j]] = [p[j], p[i]]; }
+    if(p.every((v,i) => v !== i)) return p;
+  }
+}
+
+function parseNames(text){
+  const seen = new Map(), dup = [];
+  text.split(/\n|;/).map(s => s.replace(/\s+/g,' ').trim()).filter(Boolean).forEach(n => {
+    const k = n.toLocaleLowerCase('pt-BR');
+    if(seen.has(k)) dup.push(n); else seen.set(k, n);
+  });
+  return { names: [...seen.values()], dup };
+}
+
+const base = () => location.href.split('#')[0];
+const store = {
+  get(){ try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
+  set(v){ try { localStorage.setItem(KEY, JSON.stringify(v)); } catch {} }
+};
+
+let toastT;
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1800);
+}
+async function copy(text){
+  try { await navigator.clipboard.writeText(text); toast('Link copiado'); }
+  catch { toast('Não deu para copiar. Segure o link e copie.'); }
+}
+
+/* ---------- Tela do organizador ---------- */
+function organizer(){
+  app.innerHTML = `
+    <div class="card">
+      <h2>Monte o sorteio</h2>
+      <p class="muted">Cole os nomes, um por linha. O sorteio acontece quando você clicar em gerar, e você não fica sabendo de ninguém.</p>
+      <textarea id="names" placeholder="Ana&#10;Bruno&#10;Carla&#10;...">Maíra
+Benedito
+Queiroz
+Jefferson
+Juliana
+Douglas
+Thuanne
+Pamplona</textarea>
+      <p id="msg" class="muted" style="margin-top:8px"></p>
+      <div class="row"><button id="gen">Gerar sorteio</button></div>
+    </div>
+    <div id="out"></div>`;
+  const ta = document.getElementById('names'), msg = document.getElementById('msg');
+  const update = () => {
+    const { names, dup } = parseNames(ta.value);
+    msg.className = 'muted';
+    msg.textContent = names.length + ' nomes' + (dup.length ? '. Repetidos ignorados: ' + dup.join(', ') : '');
+  };
+  ta.addEventListener('input', update);
+  update();
+  document.getElementById('gen').addEventListener('click', () => {
+    const { names } = parseNames(ta.value);
+    if(names.length < 3){ msg.className = 'err'; msg.textContent = 'Coloque pelo menos 3 nomes.'; return; }
+    const id = Date.now().toString(36);
+    const a = derange(names.length);
+    const group = base() + '#d=' + encode({ v:1, id, n:names, a });
+    const ind = names.map((n,i) => ({ n, url: base() + '#r=' + encode({ v:1, g:n, r:names[a[i]] }) }));
+    document.getElementById('out').innerHTML = `
+      <div class="card">
+        <h2>Pronto, mande este link</h2>
+        <p>Mande o mesmo link no grupo. Cada pessoa abre, toca no próprio nome e vê quem tirou.</p>
+        <div class="link" id="glink">${esc(group)}</div>
+        <div class="row">
+          <button id="cg">Copiar link do grupo</button>
+          <a href="${esc(group)}" target="_blank" rel="noopener"><button class="ghost" type="button">Abrir</button></a>
+        </div>
+        <p class="muted" style="margin-top:14px">Se clicar em gerar de novo, sai outro sorteio e o link antigo deixa de valer. Mande só um.</p>
+        <details style="margin-top:8px">
+          <summary>Prefere link individual para cada pessoa?</summary>
+          <p class="muted">Cada link mostra só o resultado daquela pessoa, sem lista de nomes. Mande no privado. Mais seguro contra curioso, mas dá mais trabalho.</p>
+          <div class="ind">${ind.map((x,i) => `<div><span>${esc(x.n)}</span><button data-i="${i}">Copiar link</button></div>`).join('')}</div>
+        </details>
+      </div>`;
+    document.getElementById('cg').addEventListener('click', () => copy(group));
+    document.querySelectorAll('.ind button').forEach(b => b.addEventListener('click', () => copy(ind[+b.dataset.i].url)));
+    document.getElementById('out').scrollIntoView({ behavior: 'smooth' });
+  });
+}
+
+/* ---------- Revelação com animação ---------- */
+function reveal(el, pool, result, done){
+  const strong = el.querySelector('strong');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(still || pool.length < 2){ strong.textContent = result; done && done(); return; }
+  let k = 0;
+  const t = setInterval(() => {
+    strong.textContent = pool[Math.floor(Math.random() * pool.length)];
+    if(++k > 22){ clearInterval(t); strong.textContent = result; done && done(); }
+  }, 70);
+}
+
+/* ---------- Link do grupo ---------- */
+function group(d){
+  const s = store.get();
+  const mine = s[d.id];
+  const idx = name => d.n.indexOf(name);
+
+  function pick(){
+    app.innerHTML = `
+      <div class="card">
+        <h2>Quem é você?</h2>
+        <p class="muted">Toque no seu nome. Seja honesto, o nome dos outros não é seu.</p>
+        <div class="names">${d.n.map((n,i) => `<button data-i="${i}">${esc(n)}</button>`).join('')}</div>
+      </div>`;
+    app.querySelectorAll('.names button').forEach(b => b.addEventListener('click', () => confirmMe(d.n[+b.dataset.i])));
+  }
+
+  function confirmMe(me){
+    app.innerHTML = `
+      <div class="card">
+        <h2>Você é ${esc(me)}?</h2>
+        <p class="muted">Confira antes. Depois de sortear, este celular fica marcado com o seu nome.</p>
+        <div class="row">
+          <button id="go">Sim, sortear</button>
+          <button class="ghost" id="back">Não sou eu</button>
+        </div>
+      </div>`;
+    document.getElementById('back').addEventListener('click', pick);
+    document.getElementById('go').addEventListener('click', () => show(me, true));
+  }
+
+  function show(me, animate){
+    const got = d.n[d.a[idx(me)]];
+    app.innerHTML = `
+      <div class="card">
+        <h2>${esc(me)}, você tirou</h2>
+        <div class="wrap" id="w"><small>seu amigo de chocolate</small><strong>&nbsp;</strong></div>
+        <p class="muted" id="hint" hidden>Guarde segredo. Se esquecer, é só abrir este link de novo neste celular.</p>
+        <div class="row" id="acts" hidden>
+          <button class="ghost" id="hide">Esconder</button>
+        </div>
+      </div>
+      <div class="card">
+        <p class="muted" style="margin:0">Outra pessoa vai usar este celular?</p>
+        <div class="row"><button class="ghost" id="other">Liberar para outra pessoa</button></div>
+      </div>`;
+    const fin = () => { document.getElementById('hint').hidden = false; document.getElementById('acts').hidden = false; };
+    const w = document.getElementById('w');
+    if(animate){
+      const s2 = store.get(); s2[d.id] = me; store.set(s2);
+      reveal(w, d.n.filter(n => n !== me), got, fin);
+    } else { w.querySelector('strong').textContent = got; fin(); }
+    document.getElementById('hide').addEventListener('click', () => hidden(me));
+    document.getElementById('other').addEventListener('click', () => {
+      const s3 = store.get(); delete s3[d.id]; store.set(s3); pick();
+    });
+  }
+
+  function hidden(me){
+    app.innerHTML = `
+      <div class="card">
+        <h2>Resultado escondido</h2>
+        <p class="muted">Este celular está marcado como ${esc(me)}.</p>
+        <div class="row">
+          <button id="again">Ver de novo</button>
+          <button class="ghost" id="other">Liberar para outra pessoa</button>
+        </div>
+      </div>`;
+    document.getElementById('again').addEventListener('click', () => show(me, false));
+    document.getElementById('other').addEventListener('click', () => {
+      const s3 = store.get(); delete s3[d.id]; store.set(s3); pick();
+    });
+  }
+
+  if(mine && idx(mine) >= 0) hidden(mine); else pick();
+}
+
+/* ---------- Link individual ---------- */
+function single(r){
+  app.innerHTML = `
+    <div class="card">
+      <h2>Oi, ${esc(r.g)}</h2>
+      <p class="muted">Este link é só seu. Toque para descobrir quem você tirou.</p>
+      <div class="wrap" id="w"><small>seu amigo de chocolate</small><strong>?</strong></div>
+      <div class="row"><button id="go">Revelar</button></div>
+    </div>`;
+  document.getElementById('go').addEventListener('click', e => {
+    e.target.disabled = true;
+    reveal(document.getElementById('w'), ['?', '...', r.r], r.r);
+  });
+}
+
+function bad(){
+  app.innerHTML = `<div class="card"><h2>Link quebrado</h2><p class="muted">Este link veio incompleto. Peça o link de novo para quem organizou.</p></div>`;
+}
+
+function route(){
+  const h = location.hash;
+  try {
+    if(h.startsWith('#d=')){ const d = decode(h.slice(3)); if(!Array.isArray(d.n) || !Array.isArray(d.a)) throw 0; group(d); return; }
+    if(h.startsWith('#r=')){ const r = decode(h.slice(3)); if(!r.g || !r.r) throw 0; single(r); return; }
+  } catch { bad(); return; }
+  organizer();
+}
+addEventListener('hashchange', route);
+route();
+}
+</script>
+</body>
+</html>
