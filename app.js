@@ -2512,6 +2512,7 @@ function montarHtmlContratoScale(cliente, contrato, parcelas, logos) {
   const linhasFaixas = faixasScaleTexto(faixas);
   const pctMaximo = Math.max(...faixas.map((f) => f.pct));
   const marcos = listaMarcosScale(contrato.scaleMarcos);
+  const diasVar = diasVariavel(contrato);
   const vigenciaMeses = parseInt(contrato.vigenciaMeses, 10) || VIGENCIA_PADRAO_MESES;
   const img = (src, classe) => src ? `<img class="${classe}" src="${src}" alt="Jornada do Milhão">` : "";
   const bussola = logos && logos.bussola;
@@ -2715,9 +2716,8 @@ ${marcos.length ? p3(`${marcos.length === 1 ? `É considerado 1 (um) marco princ
 ${p3(`A faixa é apurada mês a mês, de forma independente, sem compensação entre meses. Não há remuneração variável no mês em que o faturamento ficar abaixo de ${esc(fmtNumeroBr(faixas[0].min))}% da meta.`)}
 ${p3(`O percentual da faixa incide sobre o faturamento efetivamente realizado no mês, e não sobre o valor da meta. A remuneração é exclusivamente variável durante toda a vigência${semOnboarding ? "" : ", exceto o valor acordado para onboarding"}.`)}
 ${p3(`<strong>Condições da CONTRATANTE.</strong> O atingimento das metas pressupõe que a CONTRATANTE: (a) entregue a DRE de ${esc(contrato.scaleDrePeriodo || "—")}, o custo dos projetos instalados e o regime tributário antes do início dos serviços; (b) aprove e custeie as contratações nos prazos do plano; (c) mantenha um gestor comercial interno que não seja o sócio; e (d) execute a operação, as compras, os projetos, a homologação e o pós-venda no ritmo das vendas. O descumprimento dessas condições será registrado na revisão de fase e poderá justificar a revisão das metas.`)}
-${p3(semOnboarding
-  ? "O CONTRATADO emitirá a nota fiscal correspondente à remuneração variável de cada mês preferencialmente até o dia 15 do mês seguinte ao de apuração, e o pagamento pela CONTRATANTE deverá ser realizado via depósito bancário na conta indicada pelo CONTRATADO."
-  : "O CONTRATADO emitirá a nota fiscal correspondente a cada parcela preferencialmente até o dia 15 de cada mês, e o pagamento pela CONTRATANTE deverá ser realizado nas datas de vencimento indicadas acima, via depósito bancário na conta indicada pelo CONTRATADO.")}
+${semOnboarding ? "" : p3("O CONTRATADO emitirá a nota fiscal correspondente a cada parcela do onboarding preferencialmente até o dia 15 de cada mês, e o pagamento pela CONTRATANTE deverá ser realizado nas datas de vencimento indicadas acima, via depósito bancário na conta indicada pelo CONTRATADO.")}
+${p3(`A remuneração variável de cada mês será apurada até o dia ${diasVar.apuracao} (${numeroInteiroExtenso(diasVar.apuracao)}) do mês seguinte, com base no faturamento do mês informado pela CONTRATANTE, e deverá ser paga até o dia ${diasVar.vencimento} (${numeroInteiroExtenso(diasVar.vencimento)}) do mesmo mês, via depósito bancário na conta indicada pelo CONTRATADO, que emitirá a nota fiscal correspondente após a apuração.`)}
 ${p3("A prestação do serviço será de forma remota, através de reuniões semanais de preferência com horários fixos estabelecidos entre as partes, tanto para financeiro quanto comercial, e uma reunião de resultado mensal.")}
 ${p3("As despesas de deslocamento, hospedagem e alimentação eventualmente necessárias para a prestação dos serviços deverão ser previamente autorizadas pela CONTRATANTE e serão reembolsadas mediante apresentação de comprovantes.")}
 ${p3("Somente integrarão a base de cálculo da remuneração variável as vendas efetivamente concretizadas e cujos respectivos valores já tenham sido efetivamente recebidos pela CONTRATANTE dentro do mês de apuração.")}
