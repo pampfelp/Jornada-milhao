@@ -111,6 +111,7 @@
     <a data-view="financeiro" class="active"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>Painel Financeiro</a>
     <a data-view="funis"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg></span>Funis</a>
     <a data-view="contratos"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>Contratos</a>
+    <a data-view="variavel"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg></span>Variável JM-Scale</a>
     <a data-view="entradas"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>Entradas</a>
     <a data-view="despesas"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg></span>Despesas &amp; Custos</a>
     <a data-view="recorrentes"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>Custos Recorrentes</a>
@@ -146,7 +147,7 @@
     <header class="top">
       <div>
         <h1>Painel Financeiro</h1>
-        <div class="view-desc">Faturamento é a venda fechada; fluxo de caixa é o dinheiro que efetivamente entra, mês a mês, conforme as parcelas vencem/pagam.</div>
+        <div class="view-desc">Faturamento é o contrato assinado no mês mais a variável do JM-Scale do mês de referência; fluxo de caixa é o dinheiro que efetivamente entra, mês a mês, conforme as parcelas vencem/pagam.</div>
       </div>
       <div class="top-actions">
         <input type="month" id="fin-periodo" class="btn">
@@ -198,6 +199,39 @@
         <table>
           <thead><tr><th>Descrição</th><th>Categoria</th><th>Tipo</th><th>Valor</th><th>Data</th><th>Status</th><th></th></tr></thead>
           <tbody id="tabela-despesas-periodo"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ VARIÁVEL DO JM-SCALE ═══ -->
+  <section id="view-variavel" class="view">
+    <header class="top">
+      <div>
+        <h1>Variável JM-Scale</h1>
+        <div class="view-desc">Remuneração variável de cada cliente JM-Scale pelo mês de referência (o mês do faturamento dele). O valor devido conta como faturamento desse mês no Painel; o que for pago conta no caixa do mês em que o dinheiro entrou.</div>
+      </div>
+      <div class="top-actions">
+        <label for="var-mes" style="font-size:12px;color:var(--ink-faint);">Mês de referência</label>
+        <input type="month" id="var-mes" class="btn">
+      </div>
+    </header>
+    <div class="kpi-grid" id="var-kpis"></div>
+    <div class="card">
+      <h2 id="var-titulo">Clientes JM-Scale</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Cliente</th><th>Meta</th><th>Faturamento</th><th>Atingimento → faixa</th><th>Devido</th><th>Recebido</th><th>Situação</th><th></th></tr></thead>
+          <tbody id="tabela-variavel"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Variável em aberto de outros meses</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Cliente</th><th>Referência</th><th>Vencimento</th><th>Valor</th><th></th></tr></thead>
+          <tbody id="tabela-variavel-outras"></tbody>
         </table>
       </div>
     </div>
@@ -925,7 +959,7 @@
       </div>
     </div>
     <div id="mct-bloco-scale" style="display:none;">
-      <p class="hint" style="margin-bottom:8px;">No JM-Scale, o valor total e as parcelas acima são o onboarding. A remuneração mensal é só variável, pela faixa de atingimento da meta do mês, e não vira parcela no sistema. Sem onboarding? Deixe o valor total em 0: o contrato sai só com os percentuais.</p>
+      <p class="hint" style="margin-bottom:8px;">No JM-Scale, o valor total e as parcelas acima são o onboarding. A remuneração mensal é variável, pela faixa de atingimento da meta do mês: ela vira cobrança na tela Variável, depois da apuração. Sem onboarding? Deixe o valor total em 0: o contrato sai só com os percentuais.</p>
       <label style="display:block;margin-bottom:6px;">Faixas de remuneração (abaixo da 1ª faixa = 0%)</label>
       <div class="row">
         <div class="field"><label>Faixa 1: meta atingida a partir de (%)</label><input type="text" inputmode="decimal" id="mct-scale-min-1" value="50"></div>
@@ -942,6 +976,11 @@
       <div class="field"><label>Meses dos marcos principais</label><input type="text" id="mct-scale-marcos" value="abril, junho, agosto, novembro" placeholder="abril, junho, agosto, novembro"></div>
       <div class="field"><label>Período da DRE que o cliente entrega antes de começar <span style="color:var(--dourado);">*</span></label><input type="text" id="mct-scale-dre" placeholder="julho a novembro de 2026"></div>
       <div class="field"><label>Novos canais a avaliar (opcional)</label><input type="text" id="mct-scale-canais" placeholder="o canal PJ, na fase de setembro a novembro"></div>
+      <div class="row">
+        <div class="field"><label>Apuração da variável até o dia</label><input type="number" id="mct-scale-dia-apuracao" min="1" max="28" value="5"></div>
+        <div class="field"><label>Vencimento da variável no dia</label><input type="number" id="mct-scale-dia-vencimento" min="1" max="28" value="10"></div>
+      </div>
+      <p class="hint" style="margin-top:-4px;">Os dois dias são do mês seguinte ao faturado. As metas de cada mês entram depois, no detalhe do contrato.</p>
     </div>
     <div class="field">
       <label>Data do contrato (assinatura)</label>
@@ -990,9 +1029,51 @@
   <div class="modal-box modal-compacto">
     <h2 id="modal-marcar-pago-titulo">Marcar como pago</h2>
     <div class="field"><label>Data em que foi pago/recebido</label><input type="date" id="mmp-data"></div>
+    <div class="field hidden" id="mmp-bloco-valor">
+      <label>Valor recebido</label><input type="text" inputmode="decimal" id="mmp-valor">
+      <p class="hint" style="margin-top:4px;">Recebeu só uma parte? Digite o valor pago: o resto continua em aberto, com o mesmo vencimento.</p>
+    </div>
     <div class="modal-actions">
       <button class="btn" data-fechar-modal="modal-marcar-pago">Cancelar</button>
       <button class="btn btn-primary" id="btn-confirmar-marcar-pago">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ MODAL: METAS MENSAIS E DIAS DA VARIÁVEL (JM-Scale) ═══ -->
+<div class="modal-overlay" id="modal-metas-variavel">
+  <div class="modal-box">
+    <h2 id="mmv-titulo">Metas e dias da variável</h2>
+    <p class="hint" style="margin-bottom:10px;">A meta do mês é registrada antes de o mês começar. Depois que o mês começa, a meta salva fica travada. Mudar os dias vale para as próximas apurações, não para cobranças já criadas.</p>
+    <div class="row">
+      <div class="field"><label>Apuração até o dia (mês seguinte)</label><input type="number" id="mmv-dia-apuracao" min="1" max="28"></div>
+      <div class="field"><label>Vencimento no dia (mês seguinte)</label><input type="number" id="mmv-dia-vencimento" min="1" max="28"></div>
+    </div>
+    <label style="display:block;margin:6px 0;">Meta de faturamento de cada mês</label>
+    <div id="mmv-lista"></div>
+    <div class="modal-actions">
+      <button class="btn" data-fechar-modal="modal-metas-variavel">Cancelar</button>
+      <button class="btn btn-primary" id="btn-salvar-metas-variavel">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ MODAL: APURAÇÃO DA VARIÁVEL DO MÊS (JM-Scale) ═══ -->
+<div class="modal-overlay" id="modal-apuracao-variavel">
+  <div class="modal-box modal-compacto">
+    <h2 id="mav-titulo">Apurar</h2>
+    <p class="hint" id="mav-meta" style="margin-bottom:10px;"></p>
+    <div class="field">
+      <label>Faturamento do cliente no mês</label>
+      <input type="text" inputmode="decimal" id="mav-faturamento" placeholder="0,00">
+      <p class="hint" style="margin-top:4px;">Pelo contrato, entram só as vendas concretizadas e já recebidas pelo cliente dentro do mês.</p>
+    </div>
+    <p id="mav-resultado" style="margin:4px 0 12px;"></p>
+    <div class="field"><label>Vencimento da cobrança</label><input type="date" id="mav-vencimento"></div>
+    <div class="field"><label>Observação (opcional)</label><input type="text" id="mav-obs" placeholder="de onde veio o número, ex: DRE de novembro enviada pelo cliente"></div>
+    <div class="modal-actions">
+      <button class="btn" data-fechar-modal="modal-apuracao-variavel">Cancelar</button>
+      <button class="btn btn-primary" id="btn-salvar-apuracao-variavel">Salvar apuração</button>
     </div>
   </div>
 </div>
@@ -1362,7 +1443,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261218b"></script>
+<script type="module" src="app.js?v=20261218v"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o

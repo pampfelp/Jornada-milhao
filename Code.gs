@@ -1974,8 +1974,17 @@ function cobDataExtenso_(iso) {
   if (p.length < 3) return "—";
   return Number(p[2]) + " de " + COB_MESES_[Number(p[1]) - 1] + " de " + p[0];
 }
+// Parcela de contrato (entrada ou número) ou cobrança da variável do
+// JM-Scale (tipo "variavel", sem número, com o mês de referência).
+function cobRotulo_(p, maiuscula) {
+  var r = p.tipo === "variavel" ? "variável " + cobRefMesAno_(p.mesReferencia).toLowerCase()
+    : p.numero === 0 ? "entrada" : "parcela " + p.numero;
+  return maiuscula ? r.charAt(0).toUpperCase() + r.slice(1) : r;
+}
 function cobMontarTexto_(p, nome, contatos, pagamento, hoje) {
-  var descricao = "parcela " + (p.numero === 0 ? "de entrada" : "número " + p.numero) + ", Ref. " + cobRefMesAno_(p.vencimento);
+  var descricao = p.tipo === "variavel"
+    ? "parcela da remuneração variável, Ref. " + cobRefMesAno_(p.mesReferencia)
+    : "parcela " + (p.numero === 0 ? "de entrada" : "número " + p.numero) + ", Ref. " + cobRefMesAno_(p.vencimento);
   var dataVenc = cobDataExtenso_(p.vencimento);
   var dias = cobDiasAte_(p.vencimento, hoje);
   if (dias >= 0) {
@@ -2043,7 +2052,7 @@ function cobGarantirLink_(token, p, ambiente, hoje) {
   var r = picpay_("post", "/paymentlink/create", {
     charge: {
       name: "Jornada do M1lhão",
-      description: ((p.numero === 0 ? "Entrada" : "Parcela " + p.numero) + " - " + (p.clienteNome || "")).slice(0, 120),
+      description: (cobRotulo_(p, true) + " - " + (p.clienteNome || "")).slice(0, 120),
       order_number: (String(p._id).slice(0, 8) + Date.now().toString(36).slice(-6)),
       redirect_url: COB_ERP_URL_,
       payment: { methods: ["CREDIT_CARD", "BRCODE"], brcode_arrangements: ["PIX"] },
@@ -2120,7 +2129,7 @@ function cobDarBaixa_(token, p, tx) {
       status: "realizado", dataPagamento: hoje, cobPagoEm: new Date().toISOString(), cobTransacaoId: tx.id || "", cobValorPagoCentavos: valor
     });
     var teste = atual.cobAmbiente === "sandbox";
-    var rotulo = (atual.numero === 0 ? "entrada" : "parcela " + atual.numero) + " (" + cobMoeda_(valor / 100) + ")";
+    var rotulo = cobRotulo_(atual, false) + " (" + cobMoeda_(valor / 100) + ")";
     criarDocumentoFirestore_("tarefas", {
       titulo: "Agradecer pagamento: " + (atual.clienteNome || "mentorado") + (teste ? " (TESTE)" : ""),
       descricao: "A PicPay confirmou o pagamento da " + rotulo + " em " + Utilities.formatDate(new Date(), "America/Belem", "dd/MM/yyyy HH:mm") + ".\n" +
@@ -2274,7 +2283,7 @@ function cobrancaRotina() {
     if (/teste/i.test(p.clienteNome || "") !== teste) return;
     try {
       var r = cobPrepararParcela_(token, p._id, teste, false);
-      var rotulo = (p.numero === 0 ? "Entrada" : "Parcela " + p.numero) + " de " + cobMoeda_(p.valor);
+      var rotulo = cobRotulo_(p, true) + " de " + cobMoeda_(p.valor);
       cobEnviarPush_(cfg, {
         titulo: "Cobrar " + r.nome + (r.telefone ? " pelo WhatsApp" : " (sem celular)"),
         corpo: rotulo + (dias < 0 ? ", venceu em " + cobDataCurta_(p.vencimento) : dias === 0 ? ", vence hoje" : ", vence em " + dias + " dias") + ". Toque para abrir a mensagem.",

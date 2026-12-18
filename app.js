@@ -14,6 +14,10 @@ import {
   bootstrapNecessario, criarPrimeiroAdmin, garantirBootstrapFechado,
   assinarUsuarios, criarUsuario, atualizarUsuario, removerVinculoUsuario,
 } from "./auth.js";
+import {
+  SCALE_DIA_APURACAO_PADRAO, SCALE_DIA_VENCIMENTO_PADRAO, validarDiasVariavel, diasVariavel, somarMeses, prazosVariavel,
+  mesesDoContrato, calcularVariavel, planoAjusteVariavel, planoRecebimento, faturamentoVariavelDoMes, rotuloMes, rotuloMesCurto
+} from "./variavel.js?v=20261218v";
 
 const STATE = {
   clientes: [],
@@ -187,6 +191,12 @@ function dataContratoDe(c) {
   if (c.dataContrato) return c.dataContrato;
   if (c.dataGeracao && c.dataGeracao.toDate) return c.dataGeracao.toDate().toISOString().slice(0, 10);
   return "";
+}
+
+// Parcela de contrato (entrada ou número) ou cobrança da variável do JM-Scale.
+function rotuloParcela(p) {
+  if (p.tipo === "variavel") return `Variável ${p.mesReferencia ? rotuloMesCurto(p.mesReferencia) : ""}`.trim();
+  return p.numero === 0 ? "Entrada" : `Parcela ${p.numero}`;
 }
 
 function fmtDataHora(timestamp) {
@@ -873,7 +883,7 @@ document.querySelectorAll(".sidebar a[data-view]").forEach((a) => {
 // Filtro global de produto (barra no topo de todas as telas). A escolha
 // fica no navegador de quem usa, só por conveniência — não é dado do
 // negócio, então não vai pro Firestore.
-const TELAS_SEM_PRODUTO = ["entradas", "despesas", "recorrentes", "tarefas", "config"];
+const TELAS_SEM_PRODUTO = ["entradas", "despesas", "recorrentes", "tarefas", "config", "variavel"];
 function atualizarAvisoFiltroProduto() {
   const ativa = document.querySelector(".view.active");
   const tela = ativa ? ativa.id.replace("view-", "") : "";
@@ -3273,7 +3283,9 @@ function lerCamposScale() {
     scaleFaixas: faixas,
     scaleMarcos: document.getElementById("mct-scale-marcos").value.trim(),
     scaleDrePeriodo: document.getElementById("mct-scale-dre").value.trim(),
-    scaleNovosCanais: document.getElementById("mct-scale-canais").value.trim()
+    scaleNovosCanais: document.getElementById("mct-scale-canais").value.trim(),
+    scaleDiaApuracao: parseInt(document.getElementById("mct-scale-dia-apuracao").value, 10),
+    scaleDiaVencimento: parseInt(document.getElementById("mct-scale-dia-vencimento").value, 10)
   };
 }
 // Total zero no JM-Scale = sem onboarding: o contrato sai só com os
@@ -3292,7 +3304,7 @@ function validarCamposScale(f) {
     if (i > 0 && min <= faixas[i - 1].min) return "As faixas do JM-Scale precisam estar em ordem crescente de atingimento da meta.";
   }
   if (!f.scaleDrePeriodo) return "Informe o período da DRE que o cliente entrega antes de começar (ex: julho a novembro de 2026).";
-  return "";
+  return validarDiasVariavel(f.scaleDiaApuracao, f.scaleDiaVencimento);
 }
 
 function atualizarPreviewParcelas() {
@@ -3380,6 +3392,8 @@ function limparCamposScale() {
   document.getElementById("mct-scale-marcos").value = SCALE_MARCOS_PADRAO;
   document.getElementById("mct-scale-dre").value = "";
   document.getElementById("mct-scale-canais").value = "";
+  document.getElementById("mct-scale-dia-apuracao").value = String(SCALE_DIA_APURACAO_PADRAO);
+  document.getElementById("mct-scale-dia-vencimento").value = String(SCALE_DIA_VENCIMENTO_PADRAO);
 }
 document.getElementById("mct-tipo-contrato").addEventListener("change", (e) => {
   // O JM-Scale é de 12 meses; só troca se a vigência ainda estiver no padrão.
@@ -3569,7 +3583,8 @@ async function gerarContrato() {
     const ehComissao = !ehFastStart && f.tipoContrato === "consultoria_comissao";
     const ehScale = !ehFastStart && f.tipoContrato === "jm_scale";
     const camposScale = ehScale
-      ? { scaleFaixas: f.scaleFaixas, scaleMarcos: f.scaleMarcos, scaleDrePeriodo: f.scaleDrePeriodo, scaleNovosCanais: f.scaleNovosCanais }
+      ? { scaleFaixas: f.scaleFaixas, scaleMarcos: f.scaleMarcos, scaleDrePeriodo: f.scaleDrePeriodo, scaleNovosCanais: f.scaleNovosCanais,
+          scaleDiaApuracao: f.scaleDiaApuracao, scaleDiaVencimento: f.scaleDiaVencimento }
       : {};
     const contratoRef = await addDoc(collection(db, "contratos"), {
       oportunidadeId: pendingContratoOportunidadeId || null,
@@ -3809,7 +3824,7 @@ function parcelaParaCobrar(c) {
 function celulaCobrancaContrato(c) {
   const p = parcelaParaCobrar(c);
   if (!p) return "—";
-  const rotulo = p.numero === 0 ? "entrada" : `parcela ${p.numero}`;
+  const rotulo = p.tipo === "variavel" ? rotuloParcela(p).toLowerCase() : p.numero === 0 ? "entrada" : `parcela ${p.numero}`;
   const vencida = p.vencimento < hojeStr();
   return `<button class="btn-small" title="${vencida ? "Vencida" : "Vence"} em ${fmtData(p.vencimento)}" onclick="event.stopPropagation();window.__jm.cobrarParcela('${p.id}',this)">Cobrar ${rotulo}</button>`;
 }
@@ -3936,6 +3951,245 @@ function reconciliarDistratos() {
   batch.commit().catch(() => soltas.forEach((p) => distratosEmAndamento.delete(p.id)));
 }
 
+/* ══════════════ VARIÁVEL DO JM-SCALE ══════════════ */
+// Cada mês: meta (no contrato, registrada antes do mês começar) →
+// faturamento do cliente (digitado) → apuração (faixa e valor devido,
+// gravados no contrato em scaleApuracoes[mês]) → cobrança (parcela com
+// tipo "variavel" e mesReferencia, que entra no Caixa esperado pelo
+// vencimento, no Caixa realizado pela data em que foi paga e na cobrança
+// pelo WhatsApp como qualquer parcela). O devido conta como faturamento do
+// mês de referência no Painel.
+
+// Padrão: o mês anterior, que é o que se apura agora.
+STATE.mesVariavel = somarMeses(hojeStr().slice(0, 7), -1);
+
+function ehContratoScale(c) { return produtoDe(c) === "jornada" && c.tipoContrato === "jm_scale"; }
+const somaValor = (lista) => Math.round(lista.reduce((s, p) => s + (Number(p.valor) || 0), 0) * 100) / 100;
+
+function parcelasVariavelDe(contratoId, mesRef) {
+  return STATE.parcelas.filter((p) => p.contratoId === contratoId && p.tipo === "variavel"
+    && p.mesReferencia === mesRef && p.status !== "cancelado");
+}
+
+function contratosDoMesVariavel(mesRef) {
+  return STATE.contratos.filter((c) => ehContratoScale(c)
+    && mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12).includes(mesRef)
+    && (statusContrato(c) !== "cancelado" || (c.scaleApuracoes || {})[mesRef]));
+}
+
+function linhaVariavel(c, mesRef) {
+  const hoje = hojeStr();
+  const meta = Number((c.scaleMetas || {})[mesRef]) || 0;
+  const ap = (c.scaleApuracoes || {})[mesRef] || null;
+  const parcelas = parcelasVariavelDe(c.id, mesRef);
+  const recebido = somaValor(parcelas.filter((p) => p.status === "realizado"));
+  const abertas = parcelas.filter((p) => p.status === "esperado").sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""));
+  const prazos = prazosVariavel(c, mesRef);
+  const mesEncerrado = mesRef < hoje.slice(0, 7);
+  const devido = ap ? Number(ap.devido) || 0 : null;
+  const saldo = ap ? Math.round((devido - recebido) * 100) / 100 : null;
+  let sit;
+  if (!ap && !meta) sit = { cls: "inativo", txt: "Sem meta" };
+  else if (!ap && !mesEncerrado) sit = { cls: "andamento", txt: "Mês em curso" };
+  else if (!ap) sit = hoje > prazos.apuracao ? { cls: "vencido", txt: "Apuração atrasada" } : { cls: "esperado", txt: `Apurar até ${fmtData(prazos.apuracao)}` };
+  else if (devido === 0) sit = { cls: "inativo", txt: "Sem variável no mês" };
+  else if (saldo <= 0) sit = { cls: "realizado", txt: "Pago" };
+  else {
+    const venc = abertas.length ? abertas[0].vencimento : ap.vencimento;
+    const vencida = !!venc && venc < hoje;
+    sit = { cls: vencida ? "vencido" : "esperado", txt: vencida ? (recebido > 0 ? "Vencida · parcial" : "Vencida") : (recebido > 0 ? "Paga em parte" : "Em aberto") };
+  }
+  return { c, meta, ap, recebido, abertas, prazos, mesEncerrado, devido, saldo, sit };
+}
+
+const fmtPct = (n) => `${(Math.round(n * 10) / 10).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+
+function renderVariavel() {
+  if (!podeVer("financeiro")) return;
+  const mesRef = STATE.mesVariavel;
+  document.getElementById("var-mes").value = mesRef;
+  const linhas = contratosDoMesVariavel(mesRef).map((c) => linhaVariavel(c, mesRef))
+    .sort((a, b) => (a.c.clienteNome || "").localeCompare(b.c.clienteNome || ""));
+  const apuradas = linhas.filter((l) => l.ap);
+  const devido = apuradas.reduce((s, l) => s + l.devido, 0);
+  const recebido = linhas.reduce((s, l) => s + l.recebido, 0);
+  const emAberto = apuradas.reduce((s, l) => s + Math.max(0, l.saldo), 0);
+  const aApurar = linhas.filter((l) => !l.ap && l.meta && l.mesEncerrado).length;
+  const semMeta = linhas.filter((l) => !l.ap && !l.meta).length;
+
+  document.getElementById("var-kpis").innerHTML = `
+    <div class="kpi-card"><div class="label">Faturamento dos clientes</div><div class="value">${fmtMoeda(apuradas.reduce((s, l) => s + l.ap.faturamento, 0))}</div><div class="sub">${apuradas.length} de ${linhas.length} apurados</div></div>
+    <div class="kpi-card"><div class="label">Variável devida</div><div class="value">${fmtMoeda(devido)}</div><div class="sub">conta como faturamento de ${esc(rotuloMes(mesRef))}</div></div>
+    <div class="kpi-card positive"><div class="label">Recebido</div><div class="value">${fmtMoeda(recebido)}</div><div class="sub">entra no caixa do mês em que foi pago</div></div>
+    <div class="kpi-card ${emAberto > 0 ? "negative" : ""}"><div class="label">Em aberto</div><div class="value">${fmtMoeda(emAberto)}</div><div class="sub">devido − recebido</div></div>
+    <div class="kpi-card"><div class="label">Pendências</div><div class="value">${aApurar + semMeta}</div><div class="sub">${aApurar} a apurar · ${semMeta} sem meta</div></div>
+  `;
+
+  document.getElementById("var-titulo").textContent = `Clientes JM-Scale: referência ${rotuloMes(mesRef)}`;
+  document.getElementById("tabela-variavel").innerHTML = linhas.map((l) => {
+    const { c } = l;
+    const acoes = [];
+    if (!l.meta && !l.ap) acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMetasVariavel('${c.id}')">Cadastrar meta</button>`);
+    if (l.meta && l.mesEncerrado) acoes.push(`<button class="btn-small${l.ap ? "" : " btn-primary"}" onclick="event.stopPropagation();window.__jm.abrirModalApuracaoVariavel('${c.id}','${mesRef}')">${l.ap ? "Corrigir apuração" : "Apurar"}</button>`);
+    if (l.abertas.length) {
+      acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMarcarPago('parcela','${l.abertas[0].id}')">Lançar recebimento</button>`);
+      acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.cobrarParcela('${l.abertas[0].id}',this)">Cobrar</button>`);
+    }
+    const venc = l.abertas.length ? l.abertas[0].vencimento : l.ap ? l.ap.vencimento : l.prazos.vencimento;
+    return `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheContrato('${c.id}')">
+      <td>${esc(c.clienteNome)}</td>
+      <td class="num">${l.meta ? fmtMoeda(l.meta) : "—"}</td>
+      <td class="num">${l.ap ? fmtMoeda(l.ap.faturamento) : "—"}</td>
+      <td class="num">${l.ap ? `${fmtPct(l.ap.atingimento)} → ${esc(String(l.ap.pct).replace(".", ","))}%` : "—"}</td>
+      <td class="num">${l.ap ? fmtMoeda(l.devido) : "—"}</td>
+      <td class="num">${l.recebido ? fmtMoeda(l.recebido) : "—"}${l.ap && l.saldo > 0 ? `<div style="font-size:11px;color:var(--debit);margin-top:4px;white-space:nowrap;">falta ${fmtMoeda(l.saldo)}</div>` : ""}</td>
+      <td><span class="stamp ${l.sit.cls}" style="white-space:nowrap;">${esc(l.sit.txt)}</span>
+        <div style="font-size:11px;color:var(--ink-faint);margin-top:4px;white-space:nowrap;">vence ${fmtData(venc)}</div></td>
+      <td><div style="display:flex;flex-wrap:wrap;gap:4px;min-width:150px;">${acoes.join("")}</div></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="8"><div class="empty">Nenhum contrato JM-Scale vigente em ${esc(rotuloMes(mesRef))}.</div></td></tr>`;
+
+  const outras = STATE.parcelas.filter((p) => p.tipo === "variavel" && p.status === "esperado" && p.mesReferencia !== mesRef)
+    .sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""));
+  const hoje = hojeStr();
+  document.getElementById("tabela-variavel-outras").innerHTML = outras.map((p) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheParcela('${p.id}')">
+    <td>${esc(p.clienteNome)}</td><td>${esc(rotuloMes(p.mesReferencia))}</td>
+    <td>${fmtData(p.vencimento)} ${p.vencimento < hoje ? '<span class="stamp vencido">Vencida</span>' : ""}</td>
+    <td class="num">${fmtMoeda(p.valor)}</td>
+    <td style="white-space:nowrap;">
+      <button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMarcarPago('parcela','${p.id}')">Lançar recebimento</button>
+      <button class="btn-small" onclick="event.stopPropagation();window.__jm.cobrarParcela('${p.id}',this)">Cobrar</button>
+    </td>
+  </tr>`).join("") || `<tr><td colspan="5"><div class="empty">Nenhuma variável em aberto de outros meses.</div></td></tr>`;
+}
+
+document.getElementById("var-mes").addEventListener("change", (e) => {
+  STATE.mesVariavel = e.target.value || somarMeses(hojeStr().slice(0, 7), -1);
+  renderVariavel();
+});
+
+// ── Metas mensais e dias de apuração/vencimento ──
+let pendingMetasContratoId = null;
+function abrirModalMetasVariavel(contratoId) {
+  const c = STATE.contratos.find((x) => x.id === contratoId);
+  if (!c) return;
+  pendingMetasContratoId = contratoId;
+  const dias = diasVariavel(c);
+  const metas = c.scaleMetas || {};
+  const registro = c.scaleMetasEm || {};
+  const mesAtual = hojeStr().slice(0, 7);
+  document.getElementById("mmv-titulo").textContent = `Metas e dias da variável: ${c.clienteNome}`;
+  document.getElementById("mmv-dia-apuracao").value = dias.apuracao;
+  document.getElementById("mmv-dia-vencimento").value = dias.vencimento;
+  document.getElementById("mmv-lista").innerHTML = mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12).map((m) => {
+    const valor = Number(metas[m]) || 0;
+    const travada = valor > 0 && m <= mesAtual;
+    const nota = travada ? `travada, o mês já começou${registro[m] ? ` · registrada em ${fmtData(registro[m])}` : ""}`
+      : valor > 0 && registro[m] ? `registrada em ${fmtData(registro[m])}`
+      : m <= mesAtual ? "o mês já começou: a meta fica registrada com a data de hoje" : "";
+    return `<div class="row" style="align-items:center;margin-bottom:6px;">
+      <div style="flex:0 0 130px;font-weight:600;">${esc(rotuloMes(m))}</div>
+      <div class="field" style="margin:0;"><input type="text" inputmode="decimal" data-mes="${m}" placeholder="meta de faturamento"
+        value="${valor ? esc(String(valor).replace(".", ",")) : ""}" ${travada ? 'disabled style="opacity:.5;cursor:not-allowed;"' : ""}></div>
+      <div class="hint" style="flex:1;margin:0;">${esc(nota)}</div>
+    </div>`;
+  }).join("");
+  abrirModal("modal-metas-variavel");
+}
+document.getElementById("btn-salvar-metas-variavel").addEventListener("click", async () => {
+  const c = STATE.contratos.find((x) => x.id === pendingMetasContratoId);
+  if (!c) return;
+  const diaApuracao = parseInt(document.getElementById("mmv-dia-apuracao").value, 10);
+  const diaVencimento = parseInt(document.getElementById("mmv-dia-vencimento").value, 10);
+  const erroDias = validarDiasVariavel(diaApuracao, diaVencimento);
+  if (erroDias) { mostrarErro(erroDias); return; }
+  const metas = { ...(c.scaleMetas || {}) };
+  const registro = { ...(c.scaleMetasEm || {}) };
+  for (const inp of document.querySelectorAll("#mmv-lista input[data-mes]")) {
+    if (inp.disabled) continue;
+    const mes = inp.dataset.mes;
+    const texto = inp.value.trim();
+    if (!texto) { delete metas[mes]; delete registro[mes]; continue; }
+    const valor = parseMoeda(texto);
+    if (!(valor > 0)) { mostrarErro(`Meta de ${rotuloMes(mes)}: informe um valor maior que zero.`); return; }
+    if (metas[mes] !== valor) { metas[mes] = valor; registro[mes] = hojeStr(); }
+  }
+  try {
+    await updateDoc(doc(db, "contratos", c.id), { scaleMetas: metas, scaleMetasEm: registro, scaleDiaApuracao: diaApuracao, scaleDiaVencimento: diaVencimento });
+    fecharModal("modal-metas-variavel");
+    pendingMetasContratoId = null;
+    mostrarToast("Metas e dias salvos.");
+  } catch (err) { mostrarErro(err.message); }
+});
+
+// ── Apuração do mês ──
+let pendingApuracao = null;
+function abrirModalApuracaoVariavel(contratoId, mesRef) {
+  const c = STATE.contratos.find((x) => x.id === contratoId);
+  if (!c) return;
+  const meta = Number((c.scaleMetas || {})[mesRef]) || 0;
+  if (!meta) { mostrarErro(`Cadastre a meta de ${rotuloMes(mesRef)} antes de apurar.`); return; }
+  pendingApuracao = { contratoId, mesRef };
+  const ap = (c.scaleApuracoes || {})[mesRef];
+  document.getElementById("mav-titulo").textContent = `Apurar ${rotuloMes(mesRef)}: ${c.clienteNome}`;
+  document.getElementById("mav-meta").textContent = `Meta do mês: ${fmtMoeda(meta)}`;
+  document.getElementById("mav-faturamento").value = ap ? String(ap.faturamento).replace(".", ",") : "";
+  document.getElementById("mav-vencimento").value = ap ? ap.vencimento : prazosVariavel(c, mesRef).vencimento;
+  document.getElementById("mav-obs").value = ap ? ap.obs || "" : "";
+  atualizarResultadoApuracao();
+  abrirModal("modal-apuracao-variavel");
+}
+function atualizarResultadoApuracao() {
+  if (!pendingApuracao) return;
+  const c = STATE.contratos.find((x) => x.id === pendingApuracao.contratoId);
+  const el = document.getElementById("mav-resultado");
+  const texto = document.getElementById("mav-faturamento").value.trim();
+  if (!c || !texto) { el.textContent = "Digite o faturamento para ver a faixa e o valor devido."; return; }
+  const r = calcularVariavel(c.scaleFaixas || SCALE_FAIXAS_PADRAO, Number(c.scaleMetas[pendingApuracao.mesRef]), parseMoeda(texto));
+  el.innerHTML = r.pct
+    ? `Atingimento <strong>${fmtPct(r.atingimento)}</strong> · faixa de <strong>${esc(String(r.pct).replace(".", ","))}%</strong> · devido <strong>${fmtMoeda(r.devido)}</strong>`
+    : `Atingimento <strong>${fmtPct(r.atingimento)}</strong>: abaixo da primeira faixa, sem variável no mês.`;
+}
+document.getElementById("mav-faturamento").addEventListener("input", atualizarResultadoApuracao);
+document.getElementById("btn-salvar-apuracao-variavel").addEventListener("click", async () => {
+  if (!pendingApuracao) return;
+  const { contratoId, mesRef } = pendingApuracao;
+  const c = STATE.contratos.find((x) => x.id === contratoId);
+  if (!c) return;
+  const texto = document.getElementById("mav-faturamento").value.trim();
+  if (!texto) { mostrarErro("Informe o faturamento do cliente no mês (pode ser 0)."); return; }
+  const vencimento = document.getElementById("mav-vencimento").value;
+  if (!vencimento) { mostrarErro("Informe o vencimento da cobrança."); return; }
+  const r = calcularVariavel(c.scaleFaixas || SCALE_FAIXAS_PADRAO, Number(c.scaleMetas[mesRef]), parseMoeda(texto));
+  const plano = planoAjusteVariavel(r.devido, parcelasVariavelDe(contratoId, mesRef));
+  if (plano.erro) {
+    mostrarErro(`Já foram recebidos ${fmtMoeda(plano.pago)} de ${rotuloMes(mesRef)}, mais do que o novo valor devido (${fmtMoeda(r.devido)}). Desfaça um recebimento antes de apurar de novo.`);
+    return;
+  }
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, "contratos", contratoId), {
+      [`scaleApuracoes.${mesRef}`]: {
+        ...r, vencimento, obs: document.getElementById("mav-obs").value.trim(),
+        apuradoEm: hojeStr(), apuradoPor: (AUTH.usuario && AUTH.usuario.nome) || ""
+      }
+    });
+    if (plano.atualizar) batch.update(doc(db, "parcelas", plano.atualizar.id), { valor: plano.atualizar.valor, vencimento });
+    plano.excluir.forEach((pid) => batch.delete(doc(db, "parcelas", pid)));
+    if (plano.criar) {
+      batch.set(doc(collection(db, "parcelas")), {
+        contratoId, clienteId: c.clienteId || null, clienteNome: c.clienteNome,
+        tipo: "variavel", mesReferencia: mesRef, numero: null,
+        valor: plano.criar, vencimento, status: "esperado", dataPagamento: null, createdAt: serverTimestamp()
+      });
+    }
+    await batch.commit();
+    fecharModal("modal-apuracao-variavel");
+    pendingApuracao = null;
+    mostrarToast(r.devido ? `Apurado: ${fmtMoeda(r.devido)} a receber.` : "Apurado: sem variável no mês.");
+  } catch (err) { mostrarErro(err.message); }
+});
+
 function abrirDetalheContrato(id) {
   const c = STATE.contratos.find((x) => x.id === id);
   if (!c) return;
@@ -3966,6 +4220,12 @@ function abrirDetalheContrato(id) {
     if (c.scaleMarcos) campos.push(["Marcos principais", esc(c.scaleMarcos)]);
     campos.push(["DRE a entregar", esc(c.scaleDrePeriodo || "—")]);
     if (c.scaleNovosCanais) campos.push(["Novos canais", esc(c.scaleNovosCanais)]);
+    const dias = diasVariavel(c);
+    const meses = mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12);
+    const comMeta = meses.filter((m) => (c.scaleMetas || {})[m] > 0).length;
+    campos.push(["Apuração e vencimento", `Apura até o dia ${dias.apuracao} e vence no dia ${dias.vencimento} do mês seguinte ao faturado`]);
+    campos.push(["Metas mensais", `${comMeta} de ${meses.length} meses com meta
+      <button class="btn-small" style="margin-left:8px;" onclick="window.__jm.abrirModalMetasVariavel('${id}')">Metas e dias</button>`]);
   }
   if (links) {
     campos.push(["PDF", `<iframe src="${esc(links.preview)}" style="width:100%;height:340px;border:1px solid var(--line);border-radius:8px;background:#fff;"></iframe>
@@ -4388,6 +4648,11 @@ function abrirModalMarcarPago(tipo, id) {
     ? `Marcar como ${tipo === "despesa" ? "pago" : "recebido"} — ${titulo}`
     : `Marcar como ${tipo === "despesa" ? "pago" : "recebido"}`;
   document.getElementById("mmp-data").value = hojeStr();
+  // Variável do JM-Scale pode ser paga em partes: pede o valor.
+  const p = tipo === "parcela" ? STATE.parcelas.find((x) => x.id === id) : null;
+  const emPartes = !!(p && p.tipo === "variavel");
+  document.getElementById("mmp-bloco-valor").classList.toggle("hidden", !emPartes);
+  document.getElementById("mmp-valor").value = emPartes ? String(p.valor).replace(".", ",") : "";
   abrirModal("modal-marcar-pago");
 }
 document.getElementById("btn-confirmar-marcar-pago").addEventListener("click", async () => {
@@ -4396,6 +4661,26 @@ document.getElementById("btn-confirmar-marcar-pago").addEventListener("click", a
   if (!data) { mostrarErro("Informe a data."); return; }
   const { tipo, id } = pendingMarcarPago;
   try {
+    const p = tipo === "parcela" ? STATE.parcelas.find((x) => x.id === id) : null;
+    if (p && p.tipo === "variavel") {
+      const r = planoRecebimento(p.valor, parseMoeda(document.getElementById("mmp-valor").value));
+      if (r.erro) { mostrarErro(r.erro); return; }
+      const batch = writeBatch(db);
+      batch.update(doc(db, "parcelas", id), { status: "realizado", dataPagamento: data, valor: r.recebido });
+      // Pagou parte: o resto continua em aberto, mesmo mês e vencimento.
+      if (r.resto > 0) {
+        batch.set(doc(collection(db, "parcelas")), {
+          contratoId: p.contratoId, clienteId: p.clienteId || null, clienteNome: p.clienteNome,
+          tipo: "variavel", mesReferencia: p.mesReferencia, numero: null,
+          valor: r.resto, vencimento: p.vencimento, status: "esperado", dataPagamento: null, createdAt: serverTimestamp()
+        });
+      }
+      await batch.commit();
+      fecharModal("modal-marcar-pago");
+      pendingMarcarPago = null;
+      mostrarToast(r.resto > 0 ? `Recebimento lançado. Ficam ${fmtMoeda(r.resto)} em aberto.` : "Marcado como recebido.");
+      return;
+    }
     await updateDoc(doc(db, COLECAO_POR_TIPO_PAGO[tipo], id), { status: "realizado", dataPagamento: data });
     fecharModal("modal-marcar-pago");
     pendingMarcarPago = null;
@@ -4454,9 +4739,10 @@ function abrirDetalheParcela(id) {
   const contratoDaParcela = STATE.contratos.find((x) => x.id === p.contratoId);
   const clienteId = contratoDaParcela ? contratoDaParcela.clienteId : null;
   abrirDetalhe({
-    titulo: `${p.clienteNome} — ${p.numero === 0 ? "Entrada" : "Parcela " + p.numero}`,
+    titulo: `${p.clienteNome} — ${rotuloParcela(p)}`,
     campos: [
       ["Valor", esc(fmtMoeda(p.valor))],
+      ...(p.tipo === "variavel" && p.mesReferencia ? [["Mês de referência", `${esc(rotuloMes(p.mesReferencia))} (remuneração variável do JM-Scale)`]] : []),
       ["Vencimento", esc(fmtData(p.vencimento))],
       p.status === "cancelado"
         ? ["Status", "Cancelada (contrato distratado)"]
@@ -4615,9 +4901,14 @@ function renderFinanceiro() {
   const parcelasDoProduto = STATE.parcelas.filter((p) => idsContratosDoProduto.has(p.contratoId));
   const entradasDoProduto = comFiltro ? [] : STATE.entradas;
 
-  const faturamentoPeriodo = contratosDoProduto
+  // Contrato com implantação conta no mês da assinatura (dataContrato).
+  // A variável do JM-Scale conta no mês de referência: o mês do faturamento
+  // do cliente, não o mês em que foi apurada ou paga (Felipe, 18/12/2026).
+  const faturamentoContratos = contratosDoProduto
     .filter((c) => dataContratoDe(c).slice(0, 7) === periodo)
     .reduce((s, c) => s + (Number(c.valorTotal) || 0), 0);
+  const faturamentoVariavel = faturamentoVariavelDoMes(contratosDoProduto, periodo);
+  const faturamentoPeriodo = faturamentoContratos + faturamentoVariavel;
 
   const parcelasDoPeriodo = parcelasDoProduto.filter((p) => (p.vencimento || "").slice(0, 7) === periodo);
   const entradasDoPeriodo = entradasDoProduto.filter((e) => (e.data || "").slice(0, 7) === periodo);
@@ -4657,7 +4948,7 @@ function renderFinanceiro() {
   const saldoEstimado = lucroOperacional - outrosCustos;
 
   document.getElementById("fin-kpis").innerHTML = `
-    <div class="kpi-card"><div class="label">Faturamento do período</div><div class="value">${fmtMoeda(faturamentoPeriodo)}</div><div class="sub">venda fechada no mês</div></div>
+    <div class="kpi-card"><div class="label">Faturamento do período</div><div class="value">${fmtMoeda(faturamentoPeriodo)}</div><div class="sub">${faturamentoVariavel ? `${fmtMoeda(faturamentoContratos)} de contratos + ${fmtMoeda(faturamentoVariavel)} de variável` : "contratos assinados + variável do mês"}</div></div>
     <div class="kpi-card"><div class="label">Caixa esperado</div><div class="value">${fmtMoeda(fluxoEsperado)}</div><div class="sub">parcelas + entradas a vencer no mês</div></div>
     <div class="kpi-card positive"><div class="label">Caixa realizado</div><div class="value">${fmtMoeda(fluxoRealizado)}</div><div class="sub">parcelas + entradas pagas no mês</div></div>
     <div class="kpi-card negative"><div class="label">Despesas do mês</div><div class="value">${fmtMoeda(despesasMes)}</div>${comFiltro ? `<div class="sub">de todos os produtos — despesa não é separada por produto</div>` : ""}</div>
@@ -4668,7 +4959,7 @@ function renderFinanceiro() {
 
   const vencidas = parcelasDoProduto.filter((p) => p.status === "esperado" && p.vencimento && p.vencimento < hojeStr()).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   document.getElementById("tabela-parcelas-vencidas").innerHTML = vencidas.map((p) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheParcela('${p.id}')">
-    <td>${esc(p.clienteNome)}</td><td>${p.numero === 0 ? "Entrada" : "Parcela " + p.numero}</td>
+    <td>${esc(p.clienteNome)}</td><td>${esc(rotuloParcela(p))}</td>
     <td>${fmtData(p.vencimento)}</td><td class="num">${fmtMoeda(p.valor)}</td>
     <td>
       <button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMarcarPago('parcela','${p.id}')">Marcar paga</button>
@@ -4679,7 +4970,7 @@ function renderFinanceiro() {
   document.getElementById("tabela-parcelas-periodo").innerHTML = parcelasDoPeriodo
     .filter((p) => p.status !== "cancelado").sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""))
     .map((p) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheParcela('${p.id}')">
-      <td>${esc(p.clienteNome)}</td><td>${p.numero === 0 ? "Entrada" : "Parcela " + p.numero}</td>
+      <td>${esc(p.clienteNome)}</td><td>${esc(rotuloParcela(p))}</td>
       <td>${fmtData(p.vencimento)}</td><td class="num">${fmtMoeda(p.valor)}</td>
       <td><span class="stamp ${p.status}">${p.status === "realizado" ? "Pago" : "Esperado"}</span></td>
       <td>${p.status === "esperado"
@@ -5807,6 +6098,7 @@ async function iniciarListeners() {
     renderTabelaContratos();
     renderTabelaClientes();
     renderFinanceiro();
+    renderVariavel();
     renderKanbanAdministrativo(); // o card administrativo filtra pelo produto do contrato
     rastrearSincronizacao("contratos", snap);
     atualizarStatusAssinaturas(); // só com a tela aberta e no máximo a cada 5 min
@@ -5817,6 +6109,7 @@ async function iniciarListeners() {
     reconciliarDistratos();
     renderTabelaContratos();
     renderFinanceiro();
+    renderVariavel();
     abrirCobrancaPedida_();
     rastrearSincronizacao("parcelas", snap);
   }, (err) => mostrarErro("Erro de conexão (parcelas): " + err.message));
@@ -5901,6 +6194,7 @@ async function iniciarListeners() {
 // só assim dá pra referenciá-las de dentro de innerHTML num ES module.
 window.__jm = {
   abrirModalMarcarPago, desmarcarPago, cobrarParcela,
+  abrirModalMetasVariavel, abrirModalApuracaoVariavel,
   abrirDetalheCliente, abrirDetalheDespesa, abrirDetalheRecorrente, abrirDetalheContrato, abrirDetalheParcela, abrirDetalheEntrada,
   abrirDetalheEtapaAgendamento, abrirDetalheEtapaVenda, abrirDetalheEtapaAdmin,
   gerarPdfContratoExistente, enviarContratoParaAssinatura,
@@ -6147,12 +6441,17 @@ function mostrarErroAcesso(id, texto) {
  * permissão, o Felipe decidiu em 2026-09-02 esconder: a SDR não precisa
  * saber que existe um Painel Financeiro que ela não abre.
  */
+// Telas que não são área própria: Custos Recorrentes vai com Despesas e a
+// Variável do JM-Scale vai com o Painel Financeiro.
+function areaDaTela(tela) {
+  return tela === "recorrentes" ? "despesas" : tela === "variavel" ? "financeiro" : tela;
+}
 function aplicarPermissoes() {
   document.querySelectorAll(".sidebar a[data-view]").forEach((a) => {
     // "recorrentes" não é uma área própria (ver auth.js/firestore.rules):
     // quem vê Despesas vê Custos Recorrentes, é a mesma base de dados,
     // só que em dois estágios (molde → ocorrência do mês).
-    const area = a.dataset.view === "recorrentes" ? "despesas" : a.dataset.view;
+    const area = areaDaTela(a.dataset.view);
     a.classList.toggle("hidden", !podeVer(area));
   });
   document.getElementById("card-usuarios").classList.toggle("hidden", !podeVer("usuarios"));
@@ -6160,7 +6459,7 @@ function aplicarPermissoes() {
   // Se a view ativa virou proibida (troca de papel com a sessão aberta),
   // manda pra primeira permitida em vez de deixar a tela em branco.
   const ativa = document.querySelector(".view.active");
-  const areaAtiva = ativa && ativa.id === "view-recorrentes" ? "despesas" : ativa && ativa.id.replace("view-", "");
+  const areaAtiva = ativa && areaDaTela(ativa.id.replace("view-", ""));
   if (!ativa || !podeVer(areaAtiva)) {
     const primeiro = document.querySelector(".sidebar a[data-view]:not(.hidden)");
     if (primeiro) primeiro.click();

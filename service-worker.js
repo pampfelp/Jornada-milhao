@@ -1,9 +1,10 @@
-const CACHE_NAME = "jm-v8";
+const CACHE_NAME = "jm-v9";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./variavel.js",
   "./auth.js",
   "./firebase-init.js",
   "./manifest.json",
