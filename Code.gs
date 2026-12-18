@@ -126,6 +126,7 @@ function rotear_(body) {
       case "gerarContratoPDF": return acaoGerarContratoPDF_(body.html, body.clienteNome);
       case "criarPastaCliente": return acaoCriarPastaCliente_(body.agendamentoId);
       case "enviarParaAssinatura": return acaoEnviarParaAssinatura_(body.fileId, body.clienteNome, body.clienteEmail, body.nomeDocumento);
+      case "statusAssinaturas": return acaoStatusAssinaturas_(body.itens);
       case "fsRegistrar": return acaoFsRegistrar_(body);
       case "fsPagamento": return acaoFsPagamento_(body);
       case "fsStatus": return acaoFsStatus_(body);
@@ -310,9 +311,55 @@ function acaoEnviarParaAssinatura_(fileId, clienteNome, clienteEmail, nomeDocume
   return {
     ok: true,
     autentiqueDocId: documento.id,
+    autentiquePublicId: assinatura.public_id || null,
     link: assinatura.link ? assinatura.link.short_link : null,
     sandbox: sandbox
   };
+}
+
+// Pergunta à Autentique quando o cliente assinou (pedido de 2026-12-18:
+// "quando o cliente assinou o último contrato enviado, seja e-mail seja
+// WhatsApp"). Só leitura, não manda nada pra ninguém. Recebe
+// [{contratoId, docId, publicId, email}] e devolve, por contrato, a data em
+// que o CLIENTE assinou, visualizou ou recusou. A assinatura do cliente é
+// achada pelo public_id gravado no envio; nos envios antigos, pelo e-mail
+// do cliente, ou, no envio por WhatsApp, pela assinatura sem e-mail (o
+// mesmo filtro do envio). A conta dona do token nunca conta como cliente.
+// Cada documento tem o próprio try: documento de sandbox some em poucos
+// dias e não pode derrubar os outros.
+function acaoStatusAssinaturas_(itens) {
+  if (!itens || !itens.length) return { ok: true, status: [] };
+  if (!PropertiesService.getScriptProperties().getProperty("AUTENTIQUE_API_TOKEN")) {
+    return { ok: false, erro: "Configure AUTENTIQUE_API_TOKEN em Project Settings > Script Properties." };
+  }
+  var dono = "";
+  try { dono = String(autentique_("query { me { email } }").me.email || "").toLowerCase(); } catch (e) { /* segue sem excluir o dono */ }
+  var query = "query Doc($id: UUID!) { document(id: $id) { signatures { public_id email " +
+    "viewed { created_at } signed { created_at } rejected { created_at } } } }";
+  var status = itens.slice(0, 60).map(function (item) {
+    try {
+      var doc = autentique_(query, { id: item.docId }).document;
+      if (!doc) return { contratoId: item.contratoId, erro: "Documento não encontrado na Autentique." };
+      var assinaturas = (doc.signatures || []).filter(function (s) {
+        return !dono || String(s.email || "").toLowerCase() !== dono;
+      });
+      var email = String(item.email || "").toLowerCase();
+      var dele = (item.publicId && assinaturas.filter(function (s) { return s.public_id === item.publicId; })[0])
+        || (email && assinaturas.filter(function (s) { return String(s.email || "").toLowerCase() === email; })[0])
+        || (!email && assinaturas.filter(function (s) { return !s.email; })[0])
+        || (assinaturas.length === 1 ? assinaturas[0] : null);
+      if (!dele) return { contratoId: item.contratoId, erro: "Assinatura do cliente não encontrada no documento." };
+      return {
+        contratoId: item.contratoId,
+        assinadoEm: dele.signed ? dele.signed.created_at : null,
+        visualizadoEm: dele.viewed ? dele.viewed.created_at : null,
+        recusadoEm: dele.rejected ? dele.rejected.created_at : null
+      };
+    } catch (err) {
+      return { contratoId: item.contratoId, erro: String(err.message || err) };
+    }
+  });
+  return { ok: true, status: status };
 }
 
 // ══════════════ YAYFORMS → NOVO LEAD NO FUNIL DE AGENDAMENTO ══════════════

@@ -246,6 +246,7 @@ tbody tr.linha-clicavel{cursor:pointer;}
   .funil-toggle-btn{flex:1;padding:9px 8px;font-size:12px;}
   .view-toggle{width:100%;}
   .view-toggle-btn{flex:1;padding:8px 6px;font-size:12px;}
+  .contr-filtros > .field{flex:1 1 100% !important;max-width:none !important;}
 }
 /* Filtro global de produto, acima do cabeçalho de toda tela */
 .filtro-produto-barra{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px;}

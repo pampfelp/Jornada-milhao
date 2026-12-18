@@ -46,6 +46,8 @@ const STATE = {
   periodoEntradasAte: ultimoDiaMes(),
   buscaDespesas: "",
   buscaContratos: "",
+  filtroSituacaoContratos: "todos", // "ativos" | "inativos"
+  filtroAssinaturaContratos: "todas", // "assinado" | "aguardando" | "recusado" | "sem_envio"
   buscaClientes: "",
   // Kanban (padrão) ou lista, e o recorte de período, por funil —
   // independentes entre os 3 (agendamento/vendas/administrativo).
@@ -861,6 +863,7 @@ document.querySelectorAll(".sidebar a[data-view]").forEach((a) => {
     document.getElementById("view-" + a.dataset.view).classList.add("active");
     atualizarAvisoFiltroProduto();
     fecharMenuMobile();
+    if (a.dataset.view === "contratos") atualizarStatusAssinaturas();
     if (a.dataset.view === "config" && !calendariosCarregados) {
       calendariosCarregados = true;
       carregarListaCalendarios();
@@ -3674,6 +3677,15 @@ document.getElementById("contr-busca").addEventListener("input", (e) => {
   STATE.buscaContratos = e.target.value || "";
   renderTabelaContratos();
 });
+document.querySelectorAll("#contr-filtro-situacao .view-toggle-btn").forEach((btn) => btn.addEventListener("click", () => {
+  STATE.filtroSituacaoContratos = btn.dataset.situacao;
+  document.querySelectorAll("#contr-filtro-situacao .view-toggle-btn").forEach((b) => b.classList.toggle("active", b === btn));
+  renderTabelaContratos();
+}));
+document.getElementById("contr-filtro-assinatura").addEventListener("change", (e) => {
+  STATE.filtroAssinaturaContratos = e.target.value || "todas";
+  renderTabelaContratos();
+});
 
 function formaPagamentoLabel(c) {
   if (c.formaPagamento === FORMA_SEM_VALOR_FIXO) return "Só variável";
@@ -3682,6 +3694,103 @@ function formaPagamentoLabel(c) {
   return c.formaPagamento === "avista" ? "À vista" : c.formaPagamento === "personalizada" ? `${c.numParcelas}x personalizadas` : `Entrada + ${c.numParcelas}x`;
 }
 function statusContrato(c) { return c.status === "cancelado" ? "cancelado" : "ativo"; }
+
+// Situação só da tela de Contratos (decisão de 2026-12-18): inativo é o
+// cancelado (distrato) ou o que já passou da vigência. Não troca o
+// statusContrato acima, que segura cobrança e distrato: contrato vencido com
+// parcela em aberto continua sendo cobrado. Vigência: a do contrato
+// (ausente = 6) na Jornada; 3 meses no Fast Start, como diz a cláusula 2.1
+// do modelo, contados aqui da data do contrato.
+const VIGENCIA_FAST_START_MESES = 3;
+function fimVigenciaContrato(c) {
+  const inicio = dataContratoDe(c);
+  if (!inicio) return "";
+  const meses = produtoDe(c) === "fast_start" ? VIGENCIA_FAST_START_MESES : (parseInt(c.vigenciaMeses, 10) || VIGENCIA_PADRAO_MESES);
+  const [a, m, d] = inicio.split("-").map(Number);
+  const fim = new Date(a, m - 1 + meses, d);
+  if (fim.getDate() !== d) fim.setDate(0); // 31/08 + 6 meses = 28/02, não 03/03
+  return `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, "0")}-${String(fim.getDate()).padStart(2, "0")}`;
+}
+function situacaoContrato(c) {
+  if (statusContrato(c) === "cancelado") return { ativo: false, motivo: "Cancelado" };
+  const fim = fimVigenciaContrato(c);
+  if (fim && fim < hojeStr()) return { ativo: false, motivo: `Vigência encerrada em ${fmtData(fim)}`, curto: "Vencido" };
+  return { ativo: true, motivo: fim ? `Em vigência até ${fmtData(fim)}` : "Em vigência" };
+}
+
+// Assinatura (pedido de 2026-12-18): o status vem da Autentique, do último
+// documento enviado, seja por e-mail ou pelo link no WhatsApp. Contrato sem
+// envio registrado não é "não assinado": pode ter sido assinado no papel.
+const LABEL_STATUS_ASSINATURA = {
+  enviado: "Aguardando assinatura", visualizado: "Visualizado, sem assinar",
+  assinado: "Assinado", recusado: "Recusado", sem_envio: "Sem envio registrado"
+};
+function statusAssinaturaDe(c) {
+  if (!c.autentiqueDocId && !c.linkAssinatura) return "sem_envio";
+  return LABEL_STATUS_ASSINATURA[c.statusAssinatura] ? c.statusAssinatura : "enviado";
+}
+function canalAssinaturaDe(c) {
+  if (c.canalAssinatura) return c.canalAssinatura;
+  const cliente = STATE.clientes.find((x) => x.id === c.clienteId);
+  return cliente && cliente.email ? "email" : "whatsapp";
+}
+function celulaAssinaturaContrato(c) {
+  const st = statusAssinaturaDe(c);
+  if (st === "sem_envio") return `<span class="hint">Sem envio registrado</span>`;
+  const canal = canalAssinaturaDe(c) === "email" ? "e-mail" : "WhatsApp";
+  const cor = st === "assinado" ? "sla-verde" : st === "recusado" ? "sla-vermelho" : "sla-amarelo";
+  const quando = st === "assinado" ? `em ${fmtDataHora(c.assinadoEm)}`
+    : st === "recusado" ? `em ${fmtDataHora(c.recusadoEm)}`
+    : st === "visualizado" && c.visualizadoEm ? `abriu ${fmtDataHora(c.visualizadoEm)}`
+    : `enviado ${fmtDataHora(c.enviadoAssinaturaEm)}`;
+  return `<span class="sla-badge ${cor}">${esc(LABEL_STATUS_ASSINATURA[st])}</span><div class="hint" style="margin-top:4px;">${esc(quando)} · ${canal}</div>`;
+}
+
+// Consulta a Autentique pelo Code.gs (só leitura) e grava no contrato a data
+// em que o cliente assinou. Roda ao abrir Contratos e quando os contratos
+// carregam com a tela aberta, no máximo a cada 5 minutos e uma por vez: a
+// gravação dispara o snapshot, que volta aqui e para no intervalo.
+let consultaAssinaturaEmAndamento = false;
+let ultimaConsultaAssinatura = 0;
+async function atualizarStatusAssinaturas({ forcar = false, ids = null } = {}) {
+  const telaAberta = document.getElementById("view-contratos")?.classList.contains("active");
+  if (consultaAssinaturaEmAndamento || (!forcar && (!telaAberta || Date.now() - ultimaConsultaAssinatura < 5 * 60 * 1000))) return;
+  const pendentes = STATE.contratos.filter((c) => c.autentiqueDocId && (!ids || ids.includes(c.id))
+    && (forcar || !["assinado", "recusado"].includes(c.statusAssinatura)));
+  if (!pendentes.length) { if (forcar) mostrarToast("Nada para consultar na Autentique."); return; }
+  consultaAssinaturaEmAndamento = true;
+  ultimaConsultaAssinatura = Date.now();
+  try {
+    const resp = await chamarAppsScript("statusAssinaturas", {
+      itens: pendentes.map((c) => {
+        const cliente = STATE.clientes.find((x) => x.id === c.clienteId);
+        return { contratoId: c.id, docId: c.autentiqueDocId, publicId: c.autentiquePublicId || null,
+          email: c.canalAssinatura ? (c.emailAssinatura || "") : ((cliente && cliente.email) || "") };
+      })
+    });
+    let falhas = 0;
+    for (const s of resp.status || []) {
+      const c = STATE.contratos.find((x) => x.id === s.contratoId);
+      if (!c) continue;
+      if (s.erro) { falhas++; console.warn("Assinatura de", c.clienteNome, "-", s.erro); continue; }
+      const novo = s.assinadoEm ? "assinado" : s.recusadoEm ? "recusado" : s.visualizadoEm ? "visualizado" : "enviado";
+      const mudou = novo !== c.statusAssinatura || (s.assinadoEm || null) !== (c.assinadoEm || null)
+        || (s.visualizadoEm || null) !== (c.visualizadoEm || null) || (s.recusadoEm || null) !== (c.recusadoEm || null);
+      if (mudou) {
+        await updateDoc(doc(db, "contratos", c.id), {
+          statusAssinatura: novo, assinadoEm: s.assinadoEm || null,
+          visualizadoEm: s.visualizadoEm || null, recusadoEm: s.recusadoEm || null
+        });
+      }
+    }
+    if (forcar) mostrarToast(falhas ? `Status atualizado, com ${falhas} contrato(s) sem resposta da Autentique.` : "Status da assinatura atualizado.");
+  } catch (err) {
+    if (forcar) mostrarErro("Não foi possível consultar a Autentique: " + err.message);
+    else console.warn("Consulta de assinaturas:", err.message);
+  } finally {
+    consultaAssinaturaEmAndamento = false;
+  }
+}
 
 // Cobrança pela tela de Contratos (pedido de 2026-12-14): o botão cobra a
 // parcela em aberto mais antiga do contrato (vencida primeiro, senão a
@@ -3704,31 +3813,50 @@ function celulaCobrancaContrato(c) {
 function renderTabelaContratos() {
   const termoBusca = STATE.buscaContratos.trim().toLowerCase();
   const doProduto = STATE.contratos.filter((c) => passaFiltroProduto(produtoDe(c)));
-  const contratosVisiveis = !termoBusca ? doProduto : doProduto.filter((c) => {
+  const daBusca = !termoBusca ? doProduto : doProduto.filter((c) => {
+    const sit = situacaoContrato(c);
     const alvo = [
       c.clienteNome, PRODUTOS[produtoDe(c)], String(c.valorTotal || ""), fmtMoeda(c.valorTotal), formaPagamentoLabel(c),
-      statusContrato(c) === "cancelado" ? "cancelado" : "ativo", fmtData(dataContratoDe(c))
+      sit.ativo ? "ativo" : "inativo", sit.motivo, fmtData(dataContratoDe(c)),
+      LABEL_STATUS_ASSINATURA[statusAssinaturaDe(c)], c.assinadoEm ? fmtDataHora(c.assinadoEm) : ""
     ].join(" ").toLowerCase();
     return alvo.includes(termoBusca);
   });
+  // Filtro de assinatura antes da situação: os cards de ativos e inativos
+  // contam os dois lados mesmo com o filtro de situação ligado.
+  const fAss = STATE.filtroAssinaturaContratos;
+  const daAssinatura = fAss === "todas" ? daBusca : daBusca.filter((c) => {
+    const st = statusAssinaturaDe(c);
+    return fAss === "aguardando" ? ["enviado", "visualizado"].includes(st) : st === fAss;
+  });
+  const contratosAtivos = daAssinatura.filter((c) => situacaoContrato(c).ativo);
+  const contratosInativos = daAssinatura.filter((c) => !situacaoContrato(c).ativo);
+  const fSit = STATE.filtroSituacaoContratos;
+  const contratosVisiveis = fSit === "ativos" ? contratosAtivos : fSit === "inativos" ? contratosInativos : daAssinatura;
 
   const hoje = hojeStr();
   const idsVisiveis = new Set(contratosVisiveis.map((c) => c.id));
   const parcelasVisiveis = STATE.parcelas.filter((p) => idsVisiveis.has(p.contratoId));
   const parcelasVencidas = parcelasVisiveis.filter((p) => p.status === "esperado" && p.vencimento && p.vencimento < hoje);
   const somar = (lista) => lista.reduce((s, p) => s + (Number(p.valor) || 0), 0);
-  const contratosAtivos = contratosVisiveis.filter((c) => statusContrato(c) === "ativo");
+  const aguardando = contratosVisiveis.filter((c) => ["enviado", "visualizado"].includes(statusAssinaturaDe(c)));
+  const cancelados = contratosInativos.filter((c) => statusContrato(c) === "cancelado").length;
 
   const nomeClienteDaParcela = (p) => { const c = STATE.contratos.find((x) => x.id === p.contratoId); return c ? c.clienteNome : "—"; };
-  const linhaListaContrato = (c) => [esc(c.clienteNome), fmtMoeda(c.valorTotal), formaPagamentoLabel(c), statusContrato(c) === "ativo" ? "Ativo" : "Cancelado"];
+  const linhaListaContrato = (c) => [esc(c.clienteNome), fmtMoeda(c.valorTotal), formaPagamentoLabel(c), esc(situacaoContrato(c).motivo)];
+  const colunasLista = ["Cliente", "Valor total", "Forma de pagamento", "Situação"];
   CACHE_LISTA_KPI.contratosParcelasAtraso = { titulo: "Parcelas em atraso", subtitulo: `${parcelasVencidas.length} parcela(s)`, colunas: ["Cliente", "Valor", "Vencimento"], linhas: parcelasVencidas.map((p) => [esc(nomeClienteDaParcela(p)), fmtMoeda(p.valor), fmtData(p.vencimento)]) };
-  CACHE_LISTA_KPI.contratosTotal = { titulo: "Total contratado", subtitulo: `${contratosVisiveis.length} contrato(s)`, colunas: ["Cliente", "Valor total", "Forma de pagamento", "Status"], linhas: contratosVisiveis.map(linhaListaContrato) };
-  CACHE_LISTA_KPI.contratosAtivos = { titulo: "Contratos ativos", subtitulo: `${contratosAtivos.length} contrato(s)`, colunas: ["Cliente", "Valor total", "Forma de pagamento", "Status"], linhas: contratosAtivos.map(linhaListaContrato) };
+  CACHE_LISTA_KPI.contratosTotal = { titulo: "Total contratado", subtitulo: `${contratosVisiveis.length} contrato(s)`, colunas: colunasLista, linhas: contratosVisiveis.map(linhaListaContrato) };
+  CACHE_LISTA_KPI.contratosAtivos = { titulo: "Contratos ativos", subtitulo: `${contratosAtivos.length} contrato(s)`, colunas: colunasLista, linhas: contratosAtivos.map(linhaListaContrato) };
+  CACHE_LISTA_KPI.contratosInativos = { titulo: "Contratos inativos", subtitulo: `${contratosInativos.length} contrato(s)`, colunas: colunasLista, linhas: contratosInativos.map(linhaListaContrato) };
+  CACHE_LISTA_KPI.contratosAguardando = { titulo: "Aguardando assinatura", subtitulo: `${aguardando.length} contrato(s)`, colunas: ["Cliente", "Status", "Enviado em", "Canal"], linhas: aguardando.map((c) => [esc(c.clienteNome), esc(LABEL_STATUS_ASSINATURA[statusAssinaturaDe(c)]), esc(fmtDataHora(c.enviadoAssinaturaEm)), canalAssinaturaDe(c) === "email" ? "E-mail" : "WhatsApp"]) };
 
   document.getElementById("contratos-kpis").innerHTML = `
     <div class="kpi-card negative"><div class="label">Parcelas em atraso</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosParcelasAtraso')">${fmtMoeda(somar(parcelasVencidas))}</div><div class="sub">${parcelasVencidas.length} parcela(s) vencida(s) e não pagas</div></div>
     <div class="kpi-card"><div class="label">Total contratado</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosTotal')">${fmtMoeda(contratosVisiveis.reduce((s, c) => s + (Number(c.valorTotal) || 0), 0))}</div><div class="sub">soma do valor total dos contratos</div></div>
-    <div class="kpi-card positive"><div class="label">Contratos ativos</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosAtivos')">${contratosAtivos.length}</div><div class="sub">de ${contratosVisiveis.length} no total</div></div>
+    <div class="kpi-card positive"><div class="label">Contratos ativos</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosAtivos')">${contratosAtivos.length}</div><div class="sub">de ${daAssinatura.length} no total, em vigência</div></div>
+    <div class="kpi-card"><div class="label">Contratos inativos</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosInativos')">${contratosInativos.length}</div><div class="sub">${cancelados} cancelado(s), ${contratosInativos.length - cancelados} com vigência encerrada</div></div>
+    <div class="kpi-card"><div class="label">Aguardando assinatura</div><div class="value clicavel" onclick="window.__jm.abrirListaKpi('contratosAguardando')">${aguardando.length}</div><div class="sub">enviados pela Autentique e ainda sem assinatura</div></div>
   `;
 
   const comCobranca = podeVer("financeiro");
@@ -3737,17 +3865,19 @@ function renderTabelaContratos() {
     const parcelasDoContrato = STATE.parcelas.filter((p) => p.contratoId === c.id);
     const pagas = parcelasDoContrato.filter((p) => p.status === "realizado").length;
     const links = linksPdfDrive(c.pdfFileId);
+    const sit = situacaoContrato(c);
     return `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheContrato('${c.id}')">
-      <td>${esc(c.clienteNome)}</td>
+      <td>${esc(c.clienteNome)}${sit.ativo ? "" : `<div style="margin-top:4px;"><span class="sla-badge sla-vermelho" title="${esc(sit.motivo)}">Inativo · ${esc(sit.curto || sit.motivo)}</span></div>`}</td>
       <td>${esc(PRODUTOS[produtoDe(c)])}</td>
       <td class="num">${fmtMoeda(c.valorTotal)}</td>
       <td>${formaPagamentoLabel(c)}</td>
       <td>${pagas}/${parcelasDoContrato.length}</td>
       <td>${fmtData(dataContratoDe(c))}</td>
+      <td>${celulaAssinaturaContrato(c)}</td>
       <td>${links ? `<a href="${esc(links.download)}" onclick="event.stopPropagation()">Baixar PDF</a>` : c.pdfUrl ? `<a href="${esc(c.pdfUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver PDF</a>` : `<button class="btn-small" onclick="event.stopPropagation();window.__jm.gerarPdfContratoExistente('${c.id}')">Gerar PDF</button>`}</td>
       ${comCobranca ? `<td>${celulaCobrancaContrato(c)}</td>` : ""}
     </tr>`;
-  }).join("") || `<tr><td colspan="8"><div class="empty">${termoBusca ? "Nenhum contrato encontrado pra essa busca." : STATE.filtroProduto !== "todos" ? `Nenhum contrato de ${esc(PRODUTOS[STATE.filtroProduto])} ainda.` : "Nenhum contrato ainda."}</div></td></tr>`;
+  }).join("") || `<tr><td colspan="9"><div class="empty">${termoBusca || fSit !== "todos" || fAss !== "todas" ? "Nenhum contrato encontrado com essa busca e esses filtros." : STATE.filtroProduto !== "todos" ? `Nenhum contrato de ${esc(PRODUTOS[STATE.filtroProduto])} ainda.` : "Nenhum contrato ainda."}</div></td></tr>`;
 }
 
 async function excluirContrato(id) {
@@ -3819,7 +3949,8 @@ function abrirDetalheContrato(id) {
     ["Parcelas pagas", `${pagas}/${parcelasDoContrato.length}`],
     ["Data do contrato", esc(fmtData(dataContratoDe(c)))],
     ["Lançado no sistema em", esc(fmtDataHora(c.dataGeracao))],
-    ["Status", esc(c.status === "cancelado" ? "Cancelado" : "Ativo")]
+    ["Status", esc(c.status === "cancelado" ? "Cancelado" : "Ativo")],
+    ["Situação", `${situacaoContrato(c).ativo ? "Ativo" : "Inativo"} — ${esc(situacaoContrato(c).motivo)}`]
   ];
   if (c.formaPagamento === "cartao" && c.taxaCartaoPct != null) {
     campos.push(["Taxa do cartão", `${esc(String(c.taxaCartaoPct).replace(".", ","))}% — entra ${esc(fmtMoeda(c.valorLiquidoCartao))} no caixa`]);
@@ -3852,11 +3983,25 @@ function abrirDetalheContrato(id) {
     `]);
   }
   const clienteDoContrato = STATE.clientes.find((x) => x.id === c.clienteId);
-  if (c.linkAssinatura) {
-    const emailDoEnvio = clienteDoContrato && clienteDoContrato.email;
+  if (c.autentiqueDocId || c.linkAssinatura) {
+    // Envio por e-mail pode voltar sem link; o status vale do mesmo jeito.
+    const st = statusAssinaturaDe(c);
+    const emailDoEnvio = c.canalAssinatura ? c.emailAssinatura : (clienteDoContrato && clienteDoContrato.email);
+    const viaEmail = canalAssinaturaDe(c) === "email";
+    const linhas = [
+      `Status: <strong>${esc(LABEL_STATUS_ASSINATURA[st])}</strong>`,
+      `Último envio: ${viaEmail ? `e-mail para ${esc(emailDoEnvio || "o cliente")}` : "link pelo WhatsApp"} em ${esc(fmtDataHora(c.enviadoAssinaturaEm))}`,
+      c.visualizadoEm ? `Cliente abriu o contrato em ${esc(fmtDataHora(c.visualizadoEm))}` : "",
+      c.assinadoEm ? `Cliente assinou em ${esc(fmtDataHora(c.assinadoEm))}` : "",
+      c.recusadoEm ? `Cliente recusou em ${esc(fmtDataHora(c.recusadoEm))}` : ""
+    ].filter(Boolean);
     campos.push(["Assinatura eletrônica", `
-      <p class="hint" style="margin-bottom:6px;">Status: ${esc(LABEL_STATUS_ASSINATURA[c.statusAssinatura] || "Enviado")} — ${emailDoEnvio ? `e-mail disparado pra ${esc(emailDoEnvio)}` : "link gerado pra mandar pelo WhatsApp"} em ${esc(fmtDataHora(c.enviadoAssinaturaEm))}.</p>
-      <a href="${esc(c.linkAssinatura)}" target="_blank" rel="noopener">${esc(c.linkAssinatura)}</a>
+      <div class="hint" style="margin-bottom:6px;line-height:1.6;">${linhas.join("<br>")}</div>
+      ${c.linkAssinatura ? `<a href="${esc(c.linkAssinatura)}" target="_blank" rel="noopener">${esc(c.linkAssinatura)}</a>` : ""}
+      <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;">
+        ${c.autentiqueDocId ? `<button class="btn-small" type="button" onclick="window.__jm.consultarAssinaturaContrato('${id}')">Atualizar status</button>` : ""}
+        ${st !== "assinado" && c.pdfFileId ? `<button class="btn-small" type="button" onclick="window.__jm.enviarContratoParaAssinatura('${id}')">Enviar de novo</button>` : ""}
+      </div>
     `]);
   } else if (c.pdfFileId) {
     const emailCliente = clienteDoContrato && clienteDoContrato.email;
@@ -3900,7 +4045,7 @@ async function gerarPdfContratoExistente(id) {
 // (o token fica em Script Properties, nunca no navegador). A Autentique
 // dispara o e-mail com o link de assinatura sozinha; guardamos o link
 // aqui também só como cópia de backup, caso o Benedito precise reenviar.
-const LABEL_STATUS_ASSINATURA = { enviado: "Enviado, aguardando assinatura", assinado: "Assinado" };
+// Os rótulos do status ficam em LABEL_STATUS_ASSINATURA, junto da tabela.
 
 async function enviarContratoParaAssinatura(id) {
   const c = STATE.contratos.find((x) => x.id === id);
@@ -3909,6 +4054,8 @@ async function enviarContratoParaAssinatura(id) {
   const cliente = STATE.clientes.find((x) => x.id === c.clienteId);
   // Sem e-mail, a Autentique só devolve o link, pra mandar pelo WhatsApp.
   const emailCliente = (cliente && cliente.email) || "";
+  if ((c.autentiqueDocId || c.linkAssinatura) && !(await confirmarAcao(
+    `Enviar o contrato de novo para ${c.clienteNome}? ${emailCliente ? `A Autentique manda outro e-mail para ${emailCliente}` : "Sai um link novo para mandar pelo WhatsApp"} e o status passa a valer deste envio.`, { textoConfirmar: "Enviar de novo", destrutivo: false }))) return;
   mostrarToast(`${emailCliente ? "Enviando contrato" : "Gerando o link de assinatura"} de ${c.clienteNome}...`);
   try {
     const resp = await chamarAppsScript("enviarParaAssinatura", {
@@ -3917,9 +4064,13 @@ async function enviarContratoParaAssinatura(id) {
     });
     await updateDoc(doc(db, "contratos", id), {
       autentiqueDocId: resp.autentiqueDocId || null,
+      autentiquePublicId: resp.autentiquePublicId || null,
       linkAssinatura: resp.link || null,
+      canalAssinatura: emailCliente ? "email" : "whatsapp",
+      emailAssinatura: emailCliente || null,
       statusAssinatura: "enviado",
-      enviadoAssinaturaEm: serverTimestamp()
+      enviadoAssinaturaEm: serverTimestamp(),
+      assinadoEm: null, visualizadoEm: null, recusadoEm: null
     });
     mostrarToast(emailCliente ? `Contrato enviado pra assinatura — e-mail disparado pra ${emailCliente}.` : "Link de assinatura gerado. Mande pelo WhatsApp.");
     abrirDetalheContrato(id);
@@ -5657,6 +5808,7 @@ async function iniciarListeners() {
     renderFinanceiro();
     renderKanbanAdministrativo(); // o card administrativo filtra pelo produto do contrato
     rastrearSincronizacao("contratos", snap);
+    atualizarStatusAssinaturas(); // só com a tela aberta e no máximo a cada 5 min
   }, (err) => mostrarErro("Erro de conexão (contratos): " + err.message));
 
   onSnapshot(query(collection(db, "parcelas"), orderBy("vencimento")), { includeMetadataChanges: true }, (snap) => {
@@ -5751,6 +5903,7 @@ window.__jm = {
   abrirDetalheCliente, abrirDetalheDespesa, abrirDetalheRecorrente, abrirDetalheContrato, abrirDetalheParcela, abrirDetalheEntrada,
   abrirDetalheEtapaAgendamento, abrirDetalheEtapaVenda, abrirDetalheEtapaAdmin,
   gerarPdfContratoExistente, enviarContratoParaAssinatura,
+  consultarAssinaturaContrato: async (id) => { await atualizarStatusAssinaturas({ forcar: true, ids: [id] }); abrirDetalheContrato(id); },
   abrirListaKpi, onCardClick, onMoveCard, copiarTelefone,
   abrirDetalheUsuario, alternarSituacaoUsuario
 };

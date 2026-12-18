@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261202b">
+<link rel="stylesheet" href="style.css?v=20261218a">
 </head>
 <body>
 
@@ -342,13 +342,33 @@
       </div>
     </header>
     <div class="kpi-grid" id="contratos-kpis" style="margin-bottom:18px;"></div>
-    <div class="field" style="max-width:420px;margin-bottom:14px;">
-      <label>Buscar</label>
-      <input type="text" id="contr-busca" placeholder="Cliente, valor, forma de pagamento, status, data...">
+    <div class="contr-filtros" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px;">
+      <div class="field" style="flex:1 1 320px;max-width:420px;margin-bottom:0;">
+        <label>Buscar</label>
+        <input type="text" id="contr-busca" placeholder="Cliente, valor, forma de pagamento, status, data...">
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label>Situação</label>
+        <div class="view-toggle" id="contr-filtro-situacao">
+          <button type="button" class="view-toggle-btn active" data-situacao="todos">Todos</button>
+          <button type="button" class="view-toggle-btn" data-situacao="ativos">Ativos</button>
+          <button type="button" class="view-toggle-btn" data-situacao="inativos">Inativos</button>
+        </div>
+      </div>
+      <div class="field" style="min-width:210px;margin-bottom:0;">
+        <label for="contr-filtro-assinatura">Assinatura</label>
+        <select id="contr-filtro-assinatura">
+          <option value="todas">Todas</option>
+          <option value="assinado">Assinado</option>
+          <option value="aguardando">Aguardando assinatura</option>
+          <option value="recusado">Recusado</option>
+          <option value="sem_envio">Sem envio registrado</option>
+        </select>
+      </div>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cliente</th><th>Produto</th><th>Valor total</th><th>Forma de pagamento</th><th>Parcelas pagas</th><th>Data do contrato</th><th>PDF</th><th id="col-cobranca-contratos">Cobrança</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Produto</th><th>Valor total</th><th>Forma de pagamento</th><th>Parcelas pagas</th><th>Data do contrato</th><th>Assinatura</th><th>PDF</th><th id="col-cobranca-contratos">Cobrança</th></tr></thead>
         <tbody id="tabela-contratos"></tbody>
       </table>
     </div>
@@ -1342,7 +1362,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261217c"></script>
+<script type="module" src="app.js?v=20261218a"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o
