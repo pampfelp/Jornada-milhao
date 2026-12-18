@@ -3949,7 +3949,6 @@ function abrirDetalheContrato(id) {
     ["Parcelas pagas", `${pagas}/${parcelasDoContrato.length}`],
     ["Data do contrato", esc(fmtData(dataContratoDe(c)))],
     ["Lançado no sistema em", esc(fmtDataHora(c.dataGeracao))],
-    ["Status", esc(c.status === "cancelado" ? "Cancelado" : "Ativo")],
     ["Situação", `${situacaoContrato(c).ativo ? "Ativo" : "Inativo"} — ${esc(situacaoContrato(c).motivo)}`]
   ];
   if (c.formaPagamento === "cartao" && c.taxaCartaoPct != null) {
