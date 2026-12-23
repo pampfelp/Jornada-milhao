@@ -21,8 +21,8 @@ import {
 import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=20261223g";
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
-  rotuloDoContato, faltaPreencher, proximaData, quandoFalar, situacaoDoLembrete, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223j";
+  rotuloDoContato, faltaPreencher, proximaData, quandoFalar, situacaoDoLembrete, etapaDepoisDoContato, somarDias, diaPorExtenso, telefoneWa
+} from "./contatos.js?v=20261223k";
 
 const STATE = {
   clientes: [],
@@ -1518,14 +1518,20 @@ function enviarContato(colecao, id, seq, v, email, dados = contatoAberto) {
 
   const proxima = dataEscolhida || proximaData(seq, n, hojeStr());
   const nota = rotuloDoContato(seq, n).split(":")[0] + `: ${CANAIS[v.canal].nome}${v.nome && v.nome !== CANAIS[v.canal].nome ? ` (${v.nome})` : ""}.`;
-  const gravacao = registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
-    [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
-    proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? dados.hora || "" : "",
-    lembreteFeito: carimboDeFeito()
-  });
+  // Lead novo que recebeu contato passa para Tentativa de Contato na mesma
+  // gravação do registro: os dois vão juntos ou nenhum vai.
+  const destino = colecao === "agendamentos" ? etapaDepoisDoContato(etapaCfgDoCard(colecao, card), STATE.etapasAgendamento) : null;
+  const gravacao = (async () => {
+    const mudanca = destino ? { etapa: destino.id, dataEntrouEtapa: serverTimestamp(), ...(await proximaTransicao(colecao, card, destino.id)) } : {};
+    await registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
+      [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
+      proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? dados.hora || "" : "",
+      lembreteFeito: carimboDeFeito(), ...mudanca
+    });
+  })();
   const meuTicket = detalheTicket;
   gravacao.then(() => {
-    mostrarToast(proxima ? `Contato registrado. Próximo: ${diaPorExtenso(proxima)}.` : "Contato registrado.");
+    mostrarToast(`Contato registrado${destino ? ` e card movido para ${destino.nome}` : ""}.${proxima ? ` Próximo: ${diaPorExtenso(proxima)}.` : ""}`);
     // Só redesenha se a pessoa ainda está neste card.
     if (dados === contatoAberto && meuTicket === detalheTicket && document.getElementById("modal-detalhe").classList.contains("active")) abrirCardDoFunil(colecao, id);
   }).catch((err) => mostrarErro("O contato não foi registrado: " + err.message));

@@ -224,6 +224,17 @@ export function sequenciaDaEtapa(colecao, etapaCfg) {
   return (SEQUENCIA_POR_ETAPA[colecao] || {})[normalizar(etapaCfg && etapaCfg.nome)] || "outra";
 }
 
+/**
+ * Para onde o lead vai ao receber um contato: de Novo Lead para Tentativa de
+ * Contato, a etapa seguinte da mesma cadência (a contagem dos 7 continua).
+ * null = fica onde está.
+ */
+export function etapaDepoisDoContato(etapaCfg, etapas) {
+  if (!etapaCfg || sequenciaDaEtapa("agendamentos", etapaCfg) !== "cadencia") return null;
+  return etapas.filter((e) => e.ordem > etapaCfg.ordem && sequenciaDaEtapa("agendamentos", e) === "cadencia")
+    .sort((a, b) => a.ordem - b.ordem)[0] || null;
+}
+
 function emMs(t) { return t && t.toMillis ? t.toMillis() : 0; }
 
 // A contagem vale pra uma "volta": a cadência é uma só (Novo Lead e Tentativa

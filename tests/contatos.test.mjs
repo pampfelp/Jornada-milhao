@@ -106,3 +106,11 @@ console.log("contatos: ok");
   assert.equal(s({ loteDia: h }, { nome: "Perdido", perda: true }), "feito");
   assert.equal(s({ proximoContatoData: h, proximoContatoHora: "16:00", ...feito }), "depois"); // falar de novo no mesmo dia
 }
+
+// Contato registrado: Novo Lead vai para Tentativa de Contato; as outras ficam.
+{
+  const etapas = [["nl", "Novo Lead"], ["tc", "Tentativa de Contato"], ["rc", "Retomar Contato"], ["ql", "Qualificação"], ["pa", "Perdido"]].map(([id, nome], i) => ({ id, nome, ordem: i + 1 }));
+  assert.deepEqual(etapas.map((e) => C.etapaDepoisDoContato(e, etapas)?.id || null), ["tc", null, null, null, null]);
+  assert.equal(C.etapaDepoisDoContato(etapas[0], [etapas[0]]), null);
+  assert.equal(C.etapaDepoisDoContato(undefined, etapas), null);
+}
