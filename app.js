@@ -18,6 +18,10 @@ import {
   SCALE_DIA_APURACAO_PADRAO, SCALE_DIA_VENCIMENTO_PADRAO, validarDiasVariavel, diasVariavel, somarMeses, prazosVariavel,
   mesesDoContrato, calcularVariavel, planoAjusteVariavel, planoRecebimento, faturamentoVariavelDoMes, rotuloMes, rotuloMesCurto
 } from "./variavel.js?v=20261218v";
+import {
+  CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
+  rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
+} from "./contatos.js?v=20261223a";
 
 const STATE = {
   clientes: [],
@@ -424,7 +428,7 @@ let detalheAtual = null;
 // (sem isso, o detalhe errado podia "pipocar" por cima do que está aberto
 // agora, com dado de um card que não é mais o que está na tela).
 let detalheTicket = 0;
-function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelect, atividades }) {
+function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelect, atividades, contato }) {
   document.getElementById("mdt-titulo").textContent = titulo;
   const camposHtml = campos.map(([label, valor]) => (
     `<div class="detalhe-campo"><span class="detalhe-label">${esc(label)}</span><span class="detalhe-valor">${valor}</span></div>`
@@ -436,6 +440,8 @@ function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelec
   if (cliente) {
     camposHtml.unshift(`<div class="detalhe-campo"><span class="detalhe-label">Cliente</span><span class="detalhe-valor"><button type="button" class="link-btn" id="mdt-cliente-link">${esc(cliente.nome || "Ver cliente")}</button></span></div>`);
   }
+  // "contato" (opcional): { html, ligar() }, logo abaixo de Cliente e Etapa.
+  if (contato) camposHtml.splice((cliente ? 1 : 0) + (etapaSelect ? 1 : 0), 0, `<div class="detalhe-contato" id="mdt-contato">${contato.html}</div>`);
   let corpoHtml = camposHtml.join("");
   if (atividades) {
     corpoHtml += `<div class="detalhe-secao">
@@ -450,6 +456,7 @@ function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelec
   if (cliente) document.getElementById("mdt-cliente-link").addEventListener("click", cliente.onClick);
   if (etapaSelect) document.getElementById("mdt-etapa-select").addEventListener("change", (e) => etapaSelect.onMudar(e.target.value));
   if (atividades) document.getElementById("mdt-btn-atividade").addEventListener("click", atividades.onNova);
+  if (contato) contato.ligar();
   abrirModal("modal-detalhe");
 }
 document.getElementById("mdt-btn-editar").addEventListener("click", () => {
@@ -1328,6 +1335,251 @@ function onCardClick(funil, cardId) {
   else if (funil === "tarefas") editarTarefa(cardId);
 }
 
+/* ══════════════ PRÓXIMO CONTATO (mensagem pronta e lembrete) ══════════════
+   Textos, contagem e datas moram em contatos.js; aqui é só a tela e a
+   gravação. No card ficam três campos: contatosSeq (em que contato parou),
+   proximoContatoData ("yyyy-MM-dd" local) e proximoContatoHora (opcional). */
+
+function etapaCfgDoCard(colecao, card) {
+  return (colecao === "agendamentos" ? STATE.etapasAgendamento : STATE.etapasVenda).find((e) => e.id === card.etapa);
+}
+function cardDoFunil(colecao, id) { return STATE[colecao].find((x) => x.id === id); }
+function abrirCardDoFunil(colecao, id) {
+  if (colecao === "agendamentos") abrirDetalheAgendamento(id); else abrirDetalheOportunidade(id);
+}
+function clienteDoCard(card) { return STATE.clientes.find((c) => c.id === card.clienteId); }
+function telefoneDoCard(card) { return telefoneWa(card.telefone) || telefoneWa(clienteDoCard(card)?.telefone); }
+
+function textoQuandoFalar(q) {
+  const hoje = hojeStr();
+  if (!q) return "Sem data marcada";
+  const hora = q.hora ? `, às ${q.hora}` : "";
+  if (q.data < hoje) return `Atrasado, era ${diaPorExtenso(q.data)}`;
+  return (q.data === hoje ? "Hoje" : diaPorExtenso(q.data)) + hora;
+}
+function renderQuandoNoCard(colecao, card, etapaCfg) {
+  const q = quandoFalar(colecao, card, etapaCfg, hojeStr());
+  return q ? `<div class="sublabel kcard-falar${q.data < hojeStr() ? " atrasado" : ""}">Falar: ${esc(textoQuandoFalar(q))}</div>` : "";
+}
+
+// O que está digitado na seção. Fica fora do HTML porque o detalhe se
+// redesenha quando as atividades chegam, e o texto não pode se perder.
+let contatoAberto = null;
+let contatoEnviando = false;
+
+function secaoContato(colecao, id) {
+  const card = cardDoFunil(colecao, id);
+  const etapaCfg = card && etapaCfgDoCard(colecao, card);
+  if (colecao === "agendamentos" && etapaCfg?.entraFunilVendas) {
+    const op = STATE.oportunidades.find((o) => o.agendamentoId === id);
+    return op ? {
+      html: `<p class="hint">A conversa deste cliente continua no Funil de Vendas.</p><div class="contato-acoes"><button type="button" class="btn" id="mdt-ct-vendas">Abrir o card de Vendas</button></div>`,
+      ligar: () => document.getElementById("mdt-ct-vendas").addEventListener("click", () => abrirDetalheOportunidade(op.id))
+    } : null;
+  }
+  if (!etapaPedeContato(etapaCfg)) return null;
+
+  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  const feitos = contatosFeitos(seq, card);
+  const acabou = seq === "cadencia" && feitos >= totalDePassos(seq);
+  if (!contatoAberto || contatoAberto.ticket !== detalheTicket) {
+    contatoAberto = { ticket: detalheTicket, colecao, id, n: acabou ? feitos : feitos + 1, v: null, texto: null, assunto: null, data: null, hora: null };
+  }
+  const ab = contatoAberto;
+  const jornada = produtoDe(clienteDoCard(card)) === "jornada";
+  const contato = montarContato(seq, ab.n, card, { hoje: hojeStr(), jornada });
+  const email = card.email || clienteDoCard(card)?.email || "";
+  // E-mail ou Instagram: sem e-mail no cadastro, já abre no Instagram.
+  if (ab.v === null) ab.v = !email && contato.variantes[0].canal === "email" && contato.variantes[1] ? 1 : 0;
+  const v = contato.variantes[ab.v] || contato.variantes[0];
+  if (ab.texto === null) { ab.texto = v.texto; ab.assunto = v.assunto; }
+
+  const quando = quandoFalar(colecao, card, etapaCfg, hojeStr());
+  if (ab.data === null) { ab.data = quando ? quando.data : ""; ab.hora = quando ? quando.hora : ""; }
+
+  const ultimo = Math.max(totalDePassos(seq), feitos + (acabou ? 0 : 1), ab.n);
+  const opcoes = Array.from({ length: ultimo }, (_, i) => i + 1)
+    .map((n) => `<option value="${n}" ${n === ab.n ? "selected" : ""}>${esc(rotuloDoContato(seq, n))}${n <= feitos ? " (feito)" : ""}</option>`).join("");
+  const precisaTelefone = ["whatsapp", "audio", "ligacao"].includes(v.canal);
+  const semDestino = precisaTelefone && !telefoneDoCard(card) ? "Sem telefone válido no cadastro. Corrija em Editar cliente para enviar."
+    : v.canal === "email" && !email ? "Sem e-mail no cadastro. Use o Instagram ou complete o cadastro." : "";
+  const avisos = [
+    acabou ? "Os 7 contatos já foram feitos." : "",
+    v.venceu ? "O texto deste contato falava das vagas de janeiro, que fecharam em 31/12. Escreva a mensagem abaixo." : "",
+    !v.venceu && !v.texto ? (jornada ? "Esta etapa ainda não tem mensagem pronta. Escreva abaixo." : "Cliente do Fast Start: o roteiro pronto é do JM-Scale. Escreva abaixo.") : "",
+    semDestino, contato.dica
+  ].filter(Boolean);
+
+  return {
+    html: `
+      <div class="detalhe-secao-head"><h3>Próximo contato</h3><span class="contato-quando${quando && quando.data < hojeStr() ? " atrasado" : ""}">${esc(textoQuandoFalar(quando))}</span></div>
+      <div class="row contato-linha">
+        <div class="field"><label for="mdt-ct-data">Falar em</label><input type="date" id="mdt-ct-data" min="${hojeStr()}" value="${esc(ab.data)}"></div>
+        <div class="field"><label for="mdt-ct-hora">Hora (opcional)</label><input type="time" id="mdt-ct-hora" value="${esc(ab.hora)}"></div>
+        <button type="button" class="btn" id="mdt-ct-salvar-data">Salvar data</button>
+      </div>
+      <div class="row contato-linha">
+        <div class="field"><label for="mdt-ct-n">Mensagem</label><select id="mdt-ct-n">${opcoes}</select></div>
+        ${contato.variantes.length > 1 ? `<div class="field"><label for="mdt-ct-v">Versão</label><select id="mdt-ct-v">${contato.variantes.map((x, i) => `<option value="${i}" ${x === v ? "selected" : ""}>${esc(x.nome || "Padrão")}</option>`).join("")}</select></div>` : ""}
+      </div>
+      ${avisos.map((a) => `<p class="hint">${esc(a)}</p>`).join("")}
+      ${v.canal === "email" ? `<div class="field"><label for="mdt-ct-assunto">Assunto</label><input type="text" id="mdt-ct-assunto" value="${esc(ab.assunto)}"></div>` : ""}
+      <div class="field"><label for="mdt-ct-texto">${v.canal === "ligacao" ? "O que falar" : v.canal === "audio" ? "O que gravar" : "Texto"}</label><textarea id="mdt-ct-texto" rows="7">${esc(ab.texto)}</textarea></div>
+      <div class="contato-acoes">
+        ${acabou ? `<button type="button" class="btn btn-danger" id="mdt-ct-perdido">Marcar como perdido</button>` : ""}
+        <button type="button" class="btn" id="mdt-ct-copiar">Copiar texto</button>
+        <button type="button" class="btn btn-primary" id="mdt-ct-enviar" ${semDestino ? "disabled" : ""}>${esc(CANAIS[v.canal].botao)}</button>
+      </div>`,
+    ligar: () => {
+      const el = (x) => document.getElementById("mdt-ct-" + x);
+      const redesenhar = () => {
+        const s = secaoContato(colecao, id);
+        const caixa = document.getElementById("mdt-contato");
+        if (s && caixa) { caixa.innerHTML = s.html; s.ligar(); }
+      };
+      el("texto").addEventListener("input", (e) => { ab.texto = e.target.value; });
+      el("assunto")?.addEventListener("input", (e) => { ab.assunto = e.target.value; });
+      el("data").addEventListener("input", (e) => { ab.data = e.target.value; });
+      el("hora").addEventListener("input", (e) => { ab.hora = e.target.value; });
+      el("n").addEventListener("change", (e) => { ab.n = Number(e.target.value); ab.v = ab.texto = ab.assunto = null; redesenhar(); el("n").focus(); });
+      el("v")?.addEventListener("change", (e) => { ab.v = Number(e.target.value); ab.texto = ab.assunto = null; redesenhar(); el("v").focus(); });
+      el("salvar-data").addEventListener("click", () => salvarProximoContato(colecao, id, el("data").value, el("hora").value, () => abrirCardDoFunil(colecao, id)));
+      el("copiar").addEventListener("click", () => navigator.clipboard.writeText(ab.texto)
+        .then(() => mostrarToast("Texto copiado.")).catch(() => mostrarErro("Não foi possível copiar. Selecione o texto e copie.")));
+      el("enviar").addEventListener("click", () => enviarContato(colecao, id, seq, v, email));
+      el("perdido")?.addEventListener("click", () => {
+        fecharModal("modal-detalhe");
+        const perdido = (colecao === "agendamentos" ? STATE.etapasAgendamento : STATE.etapasVenda).find((e) => e.perda);
+        if (!perdido) { mostrarErro("Etapa de perda não encontrada."); return; }
+        onMoveCard(colecao === "agendamentos" ? "agendamento" : "vendas", id, perdido.id);
+        document.getElementById("mp-motivo").value = SEQUENCIAS[seq].motivoFim;
+      });
+    }
+  };
+}
+
+async function salvarProximoContato(colecao, id, data, hora, aoSalvar) {
+  if (data && data < hojeStr()) { mostrarErro("Escolha uma data de hoje em diante."); return false; }
+  try {
+    await updateDoc(doc(db, colecao, id), { proximoContatoData: data || "", proximoContatoHora: data ? hora || "" : "", updatedAt: serverTimestamp() });
+    mostrarToast(data ? `Próximo contato: ${textoQuandoFalar({ data, hora })}.` : "Data do próximo contato retirada.");
+    if (aoSalvar) aoSalvar();
+    return true;
+  } catch (err) { mostrarErro("Não foi possível salvar a data: " + err.message); return false; }
+}
+
+function enviarContato(colecao, id, seq, v, email) {
+  const card = cardDoFunil(colecao, id);
+  if (contatoEnviando || !card) return;
+  const { n, texto, assunto } = contatoAberto;
+  // Ligação e áudio são falados: quem fala completa na hora.
+  if (v.canal !== "ligacao" && v.canal !== "audio") {
+    if (!texto.trim()) { mostrarErro("Escreva a mensagem antes de enviar."); return; }
+    const falta = faltaPreencher(`${v.canal === "email" ? assunto : ""}\n${texto}`);
+    if (falta.length) { mostrarErro(`Falta preencher na mensagem: ${falta.join(", ")}.`); return; }
+  }
+  contatoEnviando = true;
+
+  // Abre antes de qualquer espera, senão o navegador bloqueia a janela.
+  const tel = telefoneDoCard(card);
+  if (v.canal === "whatsapp") window.open(`https://wa.me/${tel}?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
+  else if (v.canal === "audio") window.open(`https://wa.me/${tel}`, "_blank", "noopener");
+  else if (v.canal === "email") window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(texto.replace(/\n/g, "\r\n"))}`;
+  else if (v.canal === "instagram") navigator.clipboard.writeText(texto).catch(() => mostrarErro("Não foi possível copiar. Selecione o texto e copie."));
+
+  const proxima = proximaData(seq, n, hojeStr());
+  const nota = rotuloDoContato(seq, n).split(":")[0] + `: ${CANAIS[v.canal].nome}${v.nome && v.nome !== CANAIS[v.canal].nome ? ` (${v.nome})` : ""}.`;
+  const gravacao = registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
+    [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
+    proximoContatoData: proxima, proximoContatoHora: ""
+  });
+  const meuTicket = detalheTicket;
+  gravacao.then(() => {
+    mostrarToast(proxima ? `Contato registrado. Próximo: ${diaPorExtenso(proxima)}.` : "Contato registrado.");
+    // Só redesenha se a pessoa ainda está neste card.
+    if (meuTicket === detalheTicket && document.getElementById("modal-detalhe").classList.contains("active")) abrirCardDoFunil(colecao, id);
+  }).catch((err) => mostrarErro("O contato não foi registrado: " + err.message));
+  // Sem internet a gravação fica na fila e só termina quando ela volta: a
+  // trava do duplo clique não pode esperar por isso.
+  Promise.race([gravacao.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]).then(() => { contatoEnviando = false; });
+}
+
+// Ao mudar de etapa, pergunta quando falar de novo se o card ficou sem data.
+// Em Retomar e Reagendar pergunta sempre: a data é a que a pessoa pediu.
+let pendingProximoContato = null;
+function pedirProximoContato(colecao, id, etapaId) {
+  const card = cardDoFunil(colecao, id);
+  const etapaCfg = card && etapaCfgDoCard(colecao, { etapa: etapaId });
+  if (!etapaPedeContato(etapaCfg)) return;
+  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  const jaTem = card.proximoContatoData && card.proximoContatoData >= hojeStr();
+  if (seq === "reuniao" || (jaTem && seq !== "retomar" && seq !== "reagendar")) return;
+  pendingProximoContato = { colecao, id };
+  document.getElementById("mpc-texto").textContent = `${card.clienteNome} foi para ${etapaCfg.nome}. Quando falar de novo?`;
+  document.getElementById("mpc-data").min = hojeStr();
+  document.getElementById("mpc-data").value = jaTem ? card.proximoContatoData : somarDias(hojeStr(), 1);
+  document.getElementById("mpc-hora").value = jaTem ? card.proximoContatoHora || "" : "";
+  abrirModal("modal-proximo-contato");
+}
+document.getElementById("btn-salvar-proximo-contato").addEventListener("click", async () => {
+  if (!pendingProximoContato) return;
+  const { colecao, id } = pendingProximoContato;
+  const data = document.getElementById("mpc-data").value;
+  if (!data) { mostrarErro("Escolha a data."); return; }
+  pendingProximoContato = null; // duplo clique
+  if (await salvarProximoContato(colecao, id, data, document.getElementById("mpc-hora").value)) fecharModal("modal-proximo-contato");
+  else pendingProximoContato = { colecao, id };
+});
+
+/* ── Lista "Para chamar hoje", no topo da tela Funis ── */
+const PARA_CHAMAR_LINHAS = 6;
+const paraChamarAberto = { hoje: false, semData: false };
+function renderParaChamar() {
+  const caixa = document.getElementById("para-chamar");
+  if (!caixa) return;
+  const hoje = hojeStr();
+  const devidos = [], semData = [];
+  [["agendamentos", STATE.agendamentos], ["oportunidades", STATE.oportunidades]].forEach(([colecao, cards]) => cards.forEach((card) => {
+    const etapaCfg = etapaCfgDoCard(colecao, card);
+    if (!etapaPedeContato(etapaCfg) || card.perdida || card.fechada) return;
+    const quando = quandoFalar(colecao, card, etapaCfg, hoje);
+    const item = { colecao, card, etapaCfg, quando };
+    if (!quando) semData.push(item); else if (quando.data <= hoje) devidos.push(item);
+  }));
+  const chave = (i) => i.quando.data + (i.quando.hora || "00:00");
+  devidos.sort((a, b) => chave(a).localeCompare(chave(b)));
+  const criado = (i) => i.card.createdAt?.toMillis?.() || 0;
+  semData.sort((a, b) => criado(b) - criado(a));
+
+  const linha = (i) => {
+    const seq = sequenciaDaEtapa(i.colecao, i.etapaCfg);
+    const n = contatosFeitos(seq, i.card) + 1;
+    const fim = seq === "cadencia" && n > totalDePassos(seq);
+    return `<button type="button" class="chamar-linha" data-colecao="${i.colecao}" data-id="${esc(i.card.id)}">
+      <span class="chamar-quem"><strong>${esc(i.card.clienteNome)}</strong><span>${esc(i.etapaCfg.nome)} · ${esc(fim ? "7 contatos feitos" : rotuloDoContato(seq, n))}</span></span>
+      <span class="chamar-quando${i.quando && i.quando.data < hoje ? " atrasado" : ""}">${esc(textoQuandoFalar(i.quando))}</span></button>`;
+  };
+  const bloco = (lista, qual) => {
+    const vis = paraChamarAberto[qual] ? lista : lista.slice(0, PARA_CHAMAR_LINHAS);
+    return vis.map(linha).join("") + (lista.length > PARA_CHAMAR_LINHAS
+      ? `<button type="button" class="link-btn chamar-mais" data-mais="${qual}">${paraChamarAberto[qual] ? "Mostrar menos" : `Ver todos os ${lista.length}`}</button>` : "");
+  };
+  caixa.innerHTML = `<h2>Para chamar hoje${devidos.length ? ` (${devidos.length})` : ""}</h2>
+    ${devidos.length ? bloco(devidos, "hoje") : `<p class="hint">Nenhum cliente para chamar hoje.</p>`}
+    ${semData.length ? `<details ${caixa.querySelector("details")?.open ? "open" : ""}><summary>${semData.length} sem data marcada</summary>${bloco(semData, "semData")}</details>` : ""}`;
+
+  const badge = document.getElementById("badge-chamar");
+  badge.textContent = devidos.length > 99 ? "99+" : String(devidos.length);
+  badge.classList.toggle("hidden", !devidos.length);
+}
+document.getElementById("para-chamar").addEventListener("click", (e) => {
+  const linha = e.target.closest(".chamar-linha");
+  if (linha) { abrirCardDoFunil(linha.dataset.colecao, linha.dataset.id); return; }
+  const mais = e.target.closest("[data-mais]");
+  if (mais) { paraChamarAberto[mais.dataset.mais] = !paraChamarAberto[mais.dataset.mais]; renderParaChamar(); }
+});
+setInterval(renderParaChamar, 60000); // vira o dia com a tela aberta
+
 /* ══════════════ FUNIL DE AGENDAMENTO ══════════════ */
 
 function renderCardAgendamento(a) {
@@ -1339,6 +1591,7 @@ function renderCardAgendamento(a) {
       <span class="kcard-prazo">${a.data ? `${fmtData(a.data)} ${esc(a.hora || "")}` : ""}</span>
       ${renderBadgeSla(inicioPrazo(a), etapaCfg)}
     </div>
+    ${renderQuandoNoCard("agendamentos", a, etapaCfg)}
     ${a.motivoPerda ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(a.motivoPerda)}</div>` : ""}
   `;
 }
@@ -1348,6 +1601,7 @@ function colunasAgendamento() {
 }
 
 function renderKanbanAgendamento() {
+  renderParaChamar();
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.agendamentos, "agendamento", STATE.etapasAgendamento,
     (a) => [a.clienteNome, a.telefone, a.email, a.instagram, a.observacoes, a.motivoPerda].join(" "));
   renderKanban("kanban-agendamento", "agendamento", colunasAgendamento(), ordenarPorUltimoToque(visiveis), (a) => a.etapa, renderCardAgendamento);
@@ -1436,6 +1690,7 @@ async function moverAgendamento(id, novaEtapa) {
       etapa: novaEtapa, dataEntrouEtapa: serverTimestamp(), updatedAt: serverTimestamp(), etapasPassadas, transicoes
     });
     if (etapaCfg && etapaCfg.entraFunilVendas) await processarAgendamentoAgendado(id, { ...ag, etapa: novaEtapa });
+    pedirProximoContato("agendamentos", id, novaEtapa);
   } catch (err) { mostrarErro("Não foi possível mover: " + err.message); renderKanbanAgendamento(); }
 }
 
@@ -1626,11 +1881,11 @@ const TIPOS_ATIVIDADE = ["Conversa no WhatsApp", "Ligação"];
 // Junto com a atividade, o card ganha a hora do contato (zera o prazo e sobe
 // na coluna) e +1 no contador. Timestamp.now(), e não serverTimestamp(),
 // pra o card subir na hora, sem esperar o servidor (crença 11).
-async function registrarAtividade(colecaoNome, cardId, tipo, nota) {
+async function registrarAtividade(colecaoNome, cardId, tipo, nota, extras) {
   const agora = Timestamp.now();
   const batch = writeBatch(db);
   batch.set(doc(collection(db, colecaoNome, cardId, "atividades")), { tipo, nota: nota || "", criadoEm: agora });
-  batch.update(doc(db, colecaoNome, cardId), { ultimaAtividadeEm: agora, qtdAtividades: increment(1), updatedAt: serverTimestamp() });
+  batch.update(doc(db, colecaoNome, cardId), { ultimaAtividadeEm: agora, qtdAtividades: increment(1), updatedAt: serverTimestamp(), ...(extras || {}) });
   await batch.commit();
 }
 async function buscarAtividades(colecaoNome, cardId) {
@@ -1819,6 +2074,7 @@ document.getElementById("btn-salvar-agendamento").addEventListener("click", asyn
             enviadoAgenda: agendamentoOriginal ? agendamentoOriginal.enviadoAgenda : false
           });
         }
+        pedirProximoContato("agendamentos", pendingAgendamentoEditId, novaEtapa);
       }
       fecharModal("modal-agendamento");
       pendingAgendamentoEditId = null;
@@ -1893,6 +2149,7 @@ function abrirDetalheAgendamento(id) {
       onEditar: () => editarAgendamento(id),
       onExcluir: () => excluirAgendamento(id),
       cliente: a.clienteId ? { nome: a.clienteNome, onClick: () => abrirDetalheCliente(a.clienteId, () => abrirDetalheAgendamento(id)) } : null,
+      contato: secaoContato("agendamentos", id),
       atividades: { itens: atividades, onNova: () => abrirModalAtividade("agendamentos", id, () => abrirDetalheAgendamento(id)) }
     });
   };
@@ -1915,11 +2172,13 @@ function renderCardOportunidade(o) {
       <span class="kcard-valor">${fmtMoeda(o.valorProposto)}</span>
       ${renderBadgeSla(inicioPrazo(o), etapaCfg)}
     </div>
+    ${renderQuandoNoCard("oportunidades", o, etapaCfg)}
     ${o.perdida && o.motivoPerda ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(o.motivoPerda)}</div>` : ""}
   `;
 }
 
 function renderKanbanVendas() {
+  renderParaChamar();
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.oportunidades, "vendas", STATE.etapasVenda,
     (o) => [o.clienteNome, o.telefone, o.email, o.instagram, o.observacoes, o.motivoPerda].join(" "));
   renderKanban("kanban-vendas", "vendas", colunasVendas(), ordenarPorUltimoToque(visiveis), (o) => o.etapa, renderCardOportunidade);
@@ -1978,6 +2237,7 @@ async function moverOportunidade(id, novaEtapa) {
     await updateDoc(doc(db, "oportunidades", id), {
       etapa: novaEtapa, dataEntrouEtapa: serverTimestamp(), updatedAt: serverTimestamp(), etapasPassadas, transicoes
     });
+    pedirProximoContato("oportunidades", id, novaEtapa);
   } catch (err) { mostrarErro("Não foi possível mover: " + err.message); renderKanbanVendas(); }
 }
 
@@ -2134,6 +2394,7 @@ function abrirDetalheOportunidade(id) {
     onEditar: () => editarOportunidade(id),
     onExcluir: () => excluirOportunidade(id),
     cliente: o.clienteId ? { nome: o.clienteNome, onClick: () => abrirDetalheCliente(o.clienteId, () => abrirDetalheOportunidade(id)) } : null,
+    contato: secaoContato("oportunidades", id),
     atividades: { itens: atividades, onNova: () => abrirModalAtividade("oportunidades", id, () => abrirDetalheOportunidade(id)) }
     });
   };

@@ -201,6 +201,27 @@ tbody tr.linha-clicavel{cursor:pointer;}
 .detalhe-secao-head{display:flex;justify-content:space-between;align-items:center;gap:10px;}
 .detalhe-secao-head h3{font-family:var(--display);font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:var(--ink-soft);}
 
+/* Próximo contato: seção no detalhe do card e lista "Para chamar hoje". */
+.detalhe-contato{display:flex;flex-direction:column;gap:11px;padding:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;}
+.detalhe-contato .hint{font-size:12.5px;color:var(--ink-soft);line-height:1.5;}
+.detalhe-contato .contato-linha .field{min-width:140px;}
+.detalhe-contato textarea{min-height:150px;line-height:1.5;}
+.contato-quando,.chamar-quando{font-size:12px;color:var(--ink-soft);font-weight:600;text-align:right;}
+.contato-quando.atrasado,.chamar-quando.atrasado,.kcard-falar.atrasado{color:#fca5a5;}
+.contato-acoes{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;}
+.kcard-falar{margin-top:6px;}
+#para-chamar{padding:18px 22px;}
+#para-chamar h2{margin-bottom:8px;}
+#para-chamar .hint{margin-top:0;}
+#para-chamar summary{cursor:pointer;font-size:12.5px;color:var(--ink-soft);margin-top:12px;}
+.chamar-linha{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:10px 4px;background:none;border:none;border-bottom:1px solid var(--line);color:var(--ink);text-align:left;cursor:pointer;}
+.chamar-linha:hover{background:rgba(255,255,255,.03);}
+.chamar-quem{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13.5px;}
+.chamar-quem span{font-size:12px;color:var(--ink-soft);}
+.chamar-quando{flex:none;}
+.chamar-mais{margin-top:10px;font-size:12.5px;}
+.menu-badge{margin-left:auto;background:var(--dourado);color:#0A0A0A;font-size:11px;font-weight:800;border-radius:20px;padding:1px 7px;}
+
 /* Seletor de etapa que troca a etapa NA HORA, sem abrir o formulário de
    edição (design-system regra 6). Duas variações: dentro do modal de
    detalhe (mais chamativo, dourado) e na linha da Lista (discreto, só
