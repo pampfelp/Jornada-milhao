@@ -201,26 +201,54 @@ tbody tr.linha-clicavel{cursor:pointer;}
 .detalhe-secao-head{display:flex;justify-content:space-between;align-items:center;gap:10px;}
 .detalhe-secao-head h3{font-family:var(--display);font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:var(--ink-soft);}
 
-/* Próximo contato: seção no detalhe do card e lista "Para chamar hoje". */
+/* Próximo contato: seção no detalhe do card e aba Lembretes/Supervisão. */
 .detalhe-contato{display:flex;flex-direction:column;gap:11px;padding:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;}
 .detalhe-contato .hint{font-size:12.5px;color:var(--ink-soft);line-height:1.5;}
 .detalhe-contato .contato-linha .field{min-width:140px;}
 .detalhe-contato textarea{min-height:150px;line-height:1.5;}
-.contato-quando,.chamar-quando{font-size:12px;color:var(--ink-soft);font-weight:600;text-align:right;}
-.contato-quando.atrasado,.chamar-quando.atrasado,.kcard-falar.atrasado{color:#fca5a5;}
+.contato-quando{font-size:12px;color:var(--ink-soft);font-weight:600;text-align:right;}
+.contato-quando.atrasado,.kcard-falar.atrasado{color:#fca5a5;}
 .contato-acoes{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;}
 .kcard-falar{margin-top:6px;}
-#para-chamar{padding:18px 22px;}
-#para-chamar h2{margin-bottom:8px;}
-#para-chamar .hint{margin-top:0;}
-#para-chamar summary{cursor:pointer;font-size:12.5px;color:var(--ink-soft);margin-top:12px;}
-.chamar-linha{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:10px 4px;background:none;border:none;border-bottom:1px solid var(--line);color:var(--ink);text-align:left;cursor:pointer;}
-.chamar-linha:hover{background:rgba(255,255,255,.03);}
-.chamar-quem{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13.5px;}
-.chamar-quem span{font-size:12px;color:var(--ink-soft);}
-.chamar-quando{flex:none;}
-.chamar-mais{margin-top:10px;font-size:12.5px;}
-.menu-badge{margin-left:auto;background:var(--dourado);color:#0A0A0A;font-size:11px;font-weight:800;border-radius:20px;padding:1px 7px;}
+.lemb-btn{position:fixed;top:12px;right:40px;z-index:121;height:38px;padding:0 14px;border-radius:20px;background:var(--panel-2);border:1px solid var(--line);color:var(--ink);display:flex;align-items:center;gap:7px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4);font:700 12.5px var(--sans);}
+.lemb-btn:hover,.lemb-btn[aria-expanded="true"]{border-color:var(--dourado);}
+.lemb-btn svg{width:17px;height:17px;color:var(--dourado);flex:none;}
+.lemb-badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--debit);color:#fff;font-size:10.5px;display:inline-flex;align-items:center;justify-content:center;}
+.lemb-painel{position:fixed;top:58px;right:18px;z-index:190;width:400px;max-height:min(600px,calc(100vh - 76px));overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.6);display:none;}
+.lemb-painel.active{display:block;}
+.lemb-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1;}
+.lemb-cab h4{font-family:var(--display);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--dourado);}
+.lemb-cab span{font-size:11.5px;color:var(--ink-soft);}
+.lemb-bloco{padding:12px 14px;border-bottom:1px solid var(--line);}
+.lemb-bloco:last-child{border-bottom:none;}
+.lemb-topo{display:flex;justify-content:space-between;align-items:baseline;gap:8px;}
+.lemb-nome{font-weight:700;font-size:14px;}
+.lemb-num{font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+.lemb-barra{height:6px;border-radius:4px;background:var(--line);margin:8px 0 6px;overflow:hidden;}
+.lemb-barra i{display:block;height:100%;background:var(--dourado);}
+.lemb-leg{font-size:12px;color:var(--ink-soft);}
+.lemb-feito{color:var(--credit);font-weight:700;}
+.lemb-pend{color:var(--warn);font-weight:700;}
+.lemb-depois{color:var(--ink-soft);font-weight:700;}
+.lemb-lista{margin-top:6px;}
+.lemb-cli{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px dashed var(--line);font-size:12.5px;}
+.lemb-cli>.lemb-feito{flex:none;font-size:12px;}
+.lemb-quem{min-width:0;flex:1;background:none;border:none;padding:0;text-align:left;color:var(--ink);cursor:pointer;}
+.lemb-quem b,.lemb-quem span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.lemb-quem b{font-size:13px;}
+.lemb-quem:hover b{color:var(--dourado);}
+.lemb-quem span{color:var(--ink-soft);font-size:11.5px;margin-top:1px;}
+.lemb-quem span.atrasado{color:#fca5a5;}
+.lemb-acao{flex:none;background:var(--dourado);color:#0A0A0A;border:none;border-radius:8px;padding:8px 11px;font-weight:700;font-size:12px;cursor:pointer;}
+.lemb-acao:hover{background:var(--dourado-deep);}
+.lemb-ver{background:none;border:none;padding:4px 0;margin-top:4px;color:var(--dourado);font-size:12px;font-weight:700;cursor:pointer;}
+.lemb-vazio{font-size:12.5px;color:var(--ink-soft);text-align:center;padding:22px 14px;}
+@media(max-width:900px){
+  .lemb-btn{top:13px;right:38px;height:36px;padding:0 9px;gap:5px;border-radius:9px;background:rgba(255,255,255,.08);box-shadow:none;font-size:11.5px;}
+  .lemb-btn svg{width:15px;height:15px;}
+  .lemb-painel{top:66px;}
+}
+@media(max-width:480px){ .lemb-painel{left:10px;right:10px;width:auto;} .lemb-btn svg{display:none;} }
 
 /* Seletor de etapa que troca a etapa NA HORA, sem abrir o formulário de
    edição (design-system regra 6). Duas variações: dentro do modal de

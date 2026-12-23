@@ -347,6 +347,20 @@ export function quandoFalar(colecao, card, etapaCfg, hoje) {
   return null;
 }
 
+/**
+ * Lugar do card na aba Lembretes/Supervisão de hoje: "pendente", "depois"
+ * (marcado para mais tarde), "feito" ou null (não é de hoje). `quando` é o do
+ * quandoFalar; `agora`, "HH:MM". Feito é quem recebeu o contato ou ganhou
+ * outra data hoje, ou saiu do lote por ter mudado de etapa.
+ */
+export function situacaoDoLembrete(card, etapaCfg, quando, hoje, agora) {
+  const aberto = etapaPedeContato(etapaCfg) && !card.perdida && !card.fechada;
+  if (aberto && quando && quando.data <= hoje) return quando.data === hoje && quando.hora > agora ? "depois" : "pendente";
+  if (card.lembreteFeito && card.lembreteFeito.dia === hoje) return "feito";
+  if (card.loteDia !== hoje) return null;
+  return aberto && !quando ? "pendente" : "feito";
+}
+
 /** Telefone do cadastro pro wa.me (55 + DDD + número); "" se não der. */
 export function telefoneWa(s) {
   let d = String(s == null ? "" : s).replace(/\D/g, "");

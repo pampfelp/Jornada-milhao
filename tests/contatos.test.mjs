@@ -88,3 +88,21 @@ assert.equal(C.telefoneWa("(91) 9" + F), "55919" + F);
 assert.equal(C.telefoneWa("+55 91 " + F), "55919" + F);
 assert.equal(C.telefoneWa("9999"), "");
 console.log("contatos: ok");
+
+// Aba Lembretes/Supervisão.
+{
+  const h = "2026-12-23", s = (x, e = tent) => C.situacaoDoLembrete({ ...card, ...x }, e, C.quandoFalar("agendamentos", { ...card, ...x }, e, h), h, "10:00");
+  const feito = { lembreteFeito: { dia: h, hora: "09:30", nome: "Ana" } };
+  assert.equal(s({}), null);
+  assert.equal(s({ loteDia: h }), "pendente");
+  assert.equal(s({ loteDia: "2026-12-22" }), null);
+  assert.equal(s({ proximoContatoData: "2026-12-22" }), "pendente");
+  assert.equal(s({ proximoContatoData: h }), "pendente");
+  assert.equal(s({ proximoContatoData: h, proximoContatoHora: "14:00" }), "depois");
+  assert.equal(s({ proximoContatoData: "2026-12-26" }), null);
+  assert.equal(s({ proximoContatoData: "2026-12-26", ...feito }), "feito");
+  assert.equal(s({ loteDia: h, proximoContatoData: "2026-12-26" }), "feito");
+  assert.equal(s({ loteDia: h, ...feito }), "feito"); // 7º contato: fica sem data
+  assert.equal(s({ loteDia: h }, { nome: "Perdido", perda: true }), "feito");
+  assert.equal(s({ proximoContatoData: h, proximoContatoHora: "16:00", ...feito }), "depois"); // falar de novo no mesmo dia
+}

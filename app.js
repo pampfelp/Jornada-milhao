@@ -21,8 +21,8 @@ import {
 import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=20261223g";
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
-  rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223h";
+  rotuloDoContato, faltaPreencher, proximaData, quandoFalar, situacaoDoLembrete, somarDias, diaPorExtenso, telefoneWa
+} from "./contatos.js?v=20261223j";
 
 const STATE = {
   clientes: [],
@@ -1472,22 +1472,34 @@ function secaoContato(colecao, id) {
   };
 }
 
+// Quem resolveu o cliente hoje, para o avanço da aba Lembretes/Supervisão.
+function carimboDeFeito() {
+  return { dia: hojeStr(), hora: horaAgora(), nome: AUTH.usuario?.nome || "" };
+}
+function horaAgora() { return new Date().toTimeString().slice(0, 5); }
+
 async function salvarProximoContato(colecao, id, data, hora, aoSalvar) {
   if (data && data < hojeStr()) { mostrarErro("Escolha uma data de hoje em diante."); return false; }
+  // Como na Solar Green, marcar outro dia também tira o cliente dos pendentes.
+  const eraDeHoje = data > hojeStr() && ["pendente", "depois"].includes(situacaoDoCard(colecao, cardDoFunil(colecao, id)));
   try {
-    await updateDoc(doc(db, colecao, id), { proximoContatoData: data || "", proximoContatoHora: data ? hora || "" : "", updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, colecao, id), {
+      proximoContatoData: data || "", proximoContatoHora: data ? hora || "" : "", updatedAt: serverTimestamp(),
+      ...(eraDeHoje ? { lembreteFeito: carimboDeFeito() } : {})
+    });
     mostrarToast(data ? `Próximo contato: ${textoQuandoFalar({ data, hora })}.` : "Data do próximo contato retirada.");
     if (aoSalvar) aoSalvar();
     return true;
   } catch (err) { mostrarErro("Não foi possível salvar a data: " + err.message); return false; }
 }
 
-function enviarContato(colecao, id, seq, v, email) {
+// dados: o que está digitado no card; da aba Lembretes, o texto pronto.
+function enviarContato(colecao, id, seq, v, email, dados = contatoAberto) {
   const card = cardDoFunil(colecao, id);
   if (contatoEnviando || !card) return;
-  const { n, texto, assunto } = contatoAberto;
+  const { n, texto, assunto } = dados;
   // Data digitada e ainda não salva vale no lugar da automática.
-  const dataEscolhida = contatoAberto.dataEditada ? contatoAberto.data : "";
+  const dataEscolhida = dados.dataEditada ? dados.data : "";
   if (dataEscolhida && dataEscolhida < hojeStr()) { mostrarErro("Escolha uma data de hoje em diante."); return; }
   // Ligação e áudio são falados: quem fala completa na hora.
   if (v.canal !== "ligacao" && v.canal !== "audio") {
@@ -1508,13 +1520,14 @@ function enviarContato(colecao, id, seq, v, email) {
   const nota = rotuloDoContato(seq, n).split(":")[0] + `: ${CANAIS[v.canal].nome}${v.nome && v.nome !== CANAIS[v.canal].nome ? ` (${v.nome})` : ""}.`;
   const gravacao = registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
     [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
-    proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? contatoAberto.hora || "" : ""
+    proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? dados.hora || "" : "",
+    lembreteFeito: carimboDeFeito()
   });
   const meuTicket = detalheTicket;
   gravacao.then(() => {
     mostrarToast(proxima ? `Contato registrado. Próximo: ${diaPorExtenso(proxima)}.` : "Contato registrado.");
     // Só redesenha se a pessoa ainda está neste card.
-    if (meuTicket === detalheTicket && document.getElementById("modal-detalhe").classList.contains("active")) abrirCardDoFunil(colecao, id);
+    if (dados === contatoAberto && meuTicket === detalheTicket && document.getElementById("modal-detalhe").classList.contains("active")) abrirCardDoFunil(colecao, id);
   }).catch((err) => mostrarErro("O contato não foi registrado: " + err.message));
   // Sem internet a gravação fica na fila e só termina quando ela volta: a
   // trava do duplo clique não pode esperar por isso.
@@ -1560,62 +1573,138 @@ function abrirPedidoDaNotificacao() {
   const pedido = cardAoCarregar;
   cardAoCarregar = null; listaAoCarregar = false;
   history.replaceState(null, "", location.pathname);
+  if (!pedido) { abrirLembretes(); return; }
   document.querySelector('.sidebar a[data-view="funis"]')?.click();
-  if (pedido) abrirCardDoFunil(pedido[1], pedido[2]);
+  abrirCardDoFunil(pedido[1], pedido[2]);
 }
 
-/* ── Lista "Para chamar hoje", no topo da tela Funis ── */
-const PARA_CHAMAR_LINHAS = 6;
-const paraChamarAberto = { hoje: false, semData: false };
-function renderParaChamar() {
-  const caixa = document.getElementById("para-chamar");
-  if (!caixa) return;
-  const hoje = hojeStr();
-  const devidos = [], semData = [], lote = [];
-  [["agendamentos", STATE.agendamentos], ["oportunidades", STATE.oportunidades]].forEach(([colecao, cards]) => cards.forEach((card) => {
+/* ── Aba Lembretes (SDR) ou Supervisão (gestão) ──
+   Mesmo desenho da Solar Green: botão no topo de qualquer tela, avanço do dia
+   e Enviar mensagem em cada cliente. O lead não tem dono, então a lista é uma
+   só para a equipe; a gestão vê também quem fez cada contato. */
+const LEMBRETES_LINHAS = 8;
+const lembretesAbertos = {};
+const lemb = (id) => document.getElementById("lemb-" + id);
+
+function situacaoDoCard(colecao, card) {
+  if (!card) return null;
+  const etapaCfg = etapaCfgDoCard(colecao, card);
+  if (esperandoRemarcar(colecao, card, etapaCfg)) return null;
+  return situacaoDoLembrete(card, etapaCfg, quandoDoCard(colecao, card, etapaCfg), hojeStr(), horaAgora());
+}
+
+function lembretesDeHoje() {
+  const itens = [];
+  ["agendamentos", "oportunidades"].forEach((colecao) => STATE[colecao].forEach((card) => {
+    const situacao = situacaoDoCard(colecao, card);
+    if (!situacao) return;
     const etapaCfg = etapaCfgDoCard(colecao, card);
-    if (!etapaPedeContato(etapaCfg) || card.perdida || card.fechada || esperandoRemarcar(colecao, card, etapaCfg)) return;
-    const quando = quandoDoCard(colecao, card, etapaCfg);
-    const item = { colecao, card, etapaCfg, quando };
-    // loteDia: até 40 sem data por dia útil, separados às 9h pelo Code.gs.
-    if (!quando) (card.loteDia === hoje ? lote : semData).push(item); else if (quando.data <= hoje) devidos.push(item);
+    itens.push({ colecao, card, etapaCfg, situacao, quando: quandoDoCard(colecao, card, etapaCfg) });
   }));
-  const chave = (i) => i.quando.data + (i.quando.hora || "00:00");
-  devidos.sort((a, b) => chave(a).localeCompare(chave(b)));
+  // Pendentes primeiro: com data (o mais atrasado antes), depois o lote.
+  const grupo = { pendente: 0, depois: 1, feito: 2 };
+  const chave = (i) => i.situacao === "feito" ? i.card.lembreteFeito?.hora || "" : i.quando ? i.quando.data + (i.quando.hora || "00:00") : "9999";
   const criado = (i) => i.card.createdAt?.toMillis?.() || 0;
-  semData.sort((a, b) => criado(b) - criado(a));
-  lote.sort((a, b) => criado(b) - criado(a));
-  devidos.push(...lote);
+  return itens.sort((a, b) => grupo[a.situacao] - grupo[b.situacao] || chave(a).localeCompare(chave(b)) || criado(b) - criado(a));
+}
 
-  const linha = (i) => {
-    const seq = sequenciaDaEtapa(i.colecao, i.etapaCfg);
-    const n = contatosFeitos(seq, i.card) + 1;
-    const fim = seq === "cadencia" && n > totalDePassos(seq);
-    return `<button type="button" class="chamar-linha" data-colecao="${i.colecao}" data-id="${esc(i.card.id)}">
-      <span class="chamar-quem"><strong>${esc(i.card.clienteNome)}</strong><span>${esc(i.etapaCfg.nome)} · ${esc(fim ? "7 contatos feitos" : rotuloDoContato(seq, n))}</span></span>
-      <span class="chamar-quando${i.quando && i.quando.data < hoje ? " atrasado" : ""}">${esc(!i.quando && i.card.loteDia === hoje ? "Lote de hoje" : textoQuandoFalar(i.quando))}</span></button>`;
+// O contato da vez: vai direto pro WhatsApp quando o texto está pronto; nos
+// outros casos (ligação, áudio, e-mail, falta preencher) abre o card.
+function contatoDaVez({ colecao, card, etapaCfg }) {
+  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  const n = contatosFeitos(seq, card) + 1;
+  if (seq === "cadencia" && n > totalDePassos(seq)) return { rotulo: "7 contatos feitos", botao: "Abrir card" };
+  const v = montarContato(seq, n, card, { hoje: hojeStr(), jornada: produtoDe(clienteDoCard(card)) === "jornada" }).variantes[0];
+  const pronto = v.canal === "whatsapp" && telefoneDoCard(card) && v.texto.trim() && !faltaPreencher(v.texto).length;
+  return {
+    seq, n, v, pronto: !!pronto, rotulo: rotuloDoContato(seq, n),
+    botao: pronto ? "Enviar mensagem" : { ligacao: "Ligar", audio: "Gravar áudio" }[v.canal] || "Abrir card"
   };
-  const bloco = (lista, qual) => {
-    const vis = paraChamarAberto[qual] ? lista : lista.slice(0, PARA_CHAMAR_LINHAS);
-    return vis.map(linha).join("") + (lista.length > PARA_CHAMAR_LINHAS
-      ? `<button type="button" class="link-btn chamar-mais" data-mais="${qual}">${paraChamarAberto[qual] ? "Mostrar menos" : `Ver todos os ${lista.length}`}</button>` : "");
-  };
-  caixa.innerHTML = `<h2>Para chamar hoje${devidos.length ? ` (${devidos.length})` : ""}</h2>
-    ${devidos.length ? bloco(devidos, "hoje") : `<p class="hint">Nenhum cliente para chamar hoje.</p>`}
-    ${semData.length ? `<details ${caixa.querySelector("details")?.open ? "open" : ""}><summary>${semData.length} sem data marcada</summary>${bloco(semData, "semData")}</details>` : ""}`;
+}
 
-  const badge = document.getElementById("badge-chamar");
-  badge.textContent = devidos.length > 99 ? "99+" : String(devidos.length);
-  badge.classList.toggle("hidden", !devidos.length);
+function linhaDoLembrete(i) {
+  const feito = i.situacao === "feito", f = i.card.lembreteFeito?.dia === hojeStr() ? i.card.lembreteFeito : null;
+  const vez = feito ? null : contatoDaVez(i);
+  const atrasado = !feito && i.quando && i.quando.data < hojeStr();
+  const partes = feito ? [i.etapaCfg?.nome, f?.nome] : [i.quando ? textoQuandoFalar(i.quando) : "", i.etapaCfg.nome, vez.rotulo];
+  const alvo = `data-colecao="${i.colecao}" data-id="${esc(i.card.id)}"`;
+  return `<div class="lemb-cli"><button type="button" class="lemb-quem" data-lemb="abrir" ${alvo} title="Abrir o card"><b>${esc(i.card.clienteNome)}</b><span class="${atrasado ? "atrasado" : ""}">${esc(partes.filter(Boolean).join(" · "))}</span></button>
+    ${feito ? `<span class="lemb-feito">Feito${f?.hora ? ` ${esc(f.hora)}` : ""}</span>` : `<button type="button" class="lemb-acao" data-lemb="${vez.pronto ? "enviar" : "abrir"}" ${alvo}>${esc(vez.botao)}</button>`}</div>`;
+}
+
+function blocoDeLembretes(titulo, itens, chave, fechado) {
+  const conta = (s) => itens.filter((i) => i.situacao === s).length;
+  const feitos = conta("feito"), pendentes = conta("pendente"), depois = conta("depois");
+  const plural = (n, um) => `${n} ${um}${n === 1 ? "" : "s"}`;
+  const vis = lembretesAbertos[chave] ? itens : fechado ? [] : itens.slice(0, LEMBRETES_LINHAS);
+  const verMais = fechado ? (lembretesAbertos[chave] ? "Esconder os clientes" : "Ver os clientes")
+    : itens.length > LEMBRETES_LINHAS ? (lembretesAbertos[chave] ? "Mostrar menos" : `Ver todos os ${itens.length}`) : "";
+  return `<div class="lemb-bloco"><div class="lemb-topo"><span class="lemb-nome">${esc(titulo)}</span><span class="lemb-num">${plural(itens.length, "cliente")}</span></div>
+    ${fechado ? "" : `<div class="lemb-barra"><i style="width:${Math.round(100 * feitos / itens.length)}%"></i></div>`}
+    <div class="lemb-leg"><span class="lemb-feito">${plural(feitos, "feito")}</span>${fechado ? "" : ` · <span class="lemb-pend">${plural(pendentes, "pendente")}</span>${depois ? ` · <span class="lemb-depois">${depois} mais tarde</span>` : ""}`}</div>
+    ${vis.length ? `<div class="lemb-lista">${vis.map(linhaDoLembrete).join("")}</div>` : ""}
+    ${verMais ? `<button type="button" class="lemb-ver" data-ver="${esc(chave)}">${verMais}</button>` : ""}</div>`;
+}
+
+function renderLembretes() {
+  const vale = sessaoLiberada() && podeVer("funis");
+  lemb("btn").classList.toggle("hidden", !vale);
+  if (!vale) { fecharLembretes(); return; }
+  const gestao = isAdmin() || papelAtual() === "gerente";
+  const rotulo = gestao ? "Supervisão" : "Lembretes";
+  const itens = lembretesDeHoje();
+  const pendentes = itens.filter((i) => i.situacao === "pendente").length;
+  lemb("rotulo").textContent = rotulo;
+  lemb("titulo").textContent = `${rotulo} · hoje`;
+  lemb("badge").textContent = pendentes > 99 ? "99+" : String(pendentes);
+  lemb("badge").classList.toggle("hidden", !pendentes);
+  lemb("btn").setAttribute("aria-label", `${rotulo}: ${pendentes} pendente${pendentes === 1 ? "" : "s"}`);
+  if (lemb("painel").classList.contains("active")) {
+    let html = itens.length ? blocoDeLembretes("Clientes de hoje", itens, "todos") : `<div class="lemb-vazio">Nenhum cliente para chamar hoje.</div>`;
+    if (gestao) {
+      const porPessoa = new Map();
+      itens.forEach((i) => {
+        const nome = i.situacao === "feito" && i.card.lembreteFeito?.dia === hojeStr() && i.card.lembreteFeito.nome;
+        if (nome) porPessoa.set(nome, [...(porPessoa.get(nome) || []), i]);
+      });
+      html += [...porPessoa].sort(([a], [b]) => a.localeCompare(b)).map(([nome, lista]) => blocoDeLembretes(nome, lista, "pessoa:" + nome, true)).join("");
+    }
+    lemb("conteudo").innerHTML = html;
+    lemb("hora").textContent = `Atualizado ${horaAgora()}`;
+  }
   abrirPedidoDaNotificacao();
 }
-document.getElementById("para-chamar").addEventListener("click", (e) => {
-  const linha = e.target.closest(".chamar-linha");
-  if (linha) { abrirCardDoFunil(linha.dataset.colecao, linha.dataset.id); return; }
-  const mais = e.target.closest("[data-mais]");
-  if (mais) { paraChamarAberto[mais.dataset.mais] = !paraChamarAberto[mais.dataset.mais]; renderParaChamar(); }
+function abrirLembretes() {
+  lemb("painel").classList.add("active");
+  lemb("btn").setAttribute("aria-expanded", "true");
+  renderLembretes();
+}
+function fecharLembretes() {
+  lemb("painel").classList.remove("active");
+  lemb("btn").setAttribute("aria-expanded", "false");
+}
+
+lemb("btn").addEventListener("click", () => { if (lemb("painel").classList.contains("active")) fecharLembretes(); else abrirLembretes(); });
+lemb("painel").addEventListener("click", (e) => {
+  const ver = e.target.closest("[data-ver]");
+  if (ver) { lembretesAbertos[ver.dataset.ver] = !lembretesAbertos[ver.dataset.ver]; renderLembretes(); return; }
+  const alvo = e.target.closest("[data-lemb]");
+  if (!alvo) return;
+  const { colecao, id } = alvo.dataset;
+  const card = cardDoFunil(colecao, id);
+  if (!card) return;
+  if (alvo.dataset.lemb === "enviar") {
+    // Conferido de novo: outra pessoa pode ter feito este contato agora.
+    const vez = contatoDaVez({ colecao, card, etapaCfg: etapaCfgDoCard(colecao, card) });
+    if (vez.pronto) { enviarContato(colecao, id, vez.seq, vez.v, "", { n: vez.n, texto: vez.v.texto, assunto: "" }); return; }
+  }
+  fecharLembretes();
+  abrirCardDoFunil(colecao, id);
 });
-setInterval(renderParaChamar, 60000); // vira o dia com a tela aberta
+// O painel se redesenha no clique: o alvo some da página e não conta como fora.
+document.addEventListener("click", (e) => { if (e.target.isConnected && !lemb("painel").contains(e.target) && !lemb("btn").contains(e.target)) fecharLembretes(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && lemb("painel").classList.contains("active")) { fecharLembretes(); lemb("btn").focus(); } });
+setInterval(renderLembretes, 60000); // "mais tarde" vira pendente e o dia vira com a tela aberta
 
 /* ══════════════ FUNIL DE AGENDAMENTO ══════════════ */
 
@@ -1692,7 +1781,7 @@ function colunasAgendamento() {
 
 function renderKanbanAgendamento() {
   aplicarGanhos();
-  renderParaChamar();
+  renderLembretes();
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.agendamentos, "agendamento", STATE.etapasAgendamento,
     (a) => [a.clienteNome, a.telefone, a.email, a.instagram, a.observacoes, a.motivoPerda].join(" "));
   renderKanban("kanban-agendamento", "agendamento", colunasAgendamento(), ordenarPorUltimoToque(visiveis), (a) => a.etapa, renderCardAgendamento);
@@ -2325,7 +2414,7 @@ function renderCardOportunidade(o) {
 }
 
 function renderKanbanVendas() {
-  renderParaChamar();
+  renderLembretes();
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.oportunidades, "vendas", STATE.etapasVenda,
     (o) => [o.clienteNome, o.telefone, o.email, o.instagram, o.observacoes, o.motivoPerda].join(" "));
   renderKanban("kanban-vendas", "vendas", colunasVendas(), ordenarPorUltimoToque(visiveis), (o) => o.etapa, renderCardOportunidade);
@@ -6932,6 +7021,7 @@ function aplicarPermissoes() {
 
   document.getElementById("sessao-nome").textContent = AUTH.usuario?.nome || "";
   document.getElementById("sessao-papel").textContent = PAPEIS[papelAtual()] || "";
+  renderLembretes();
 }
 
 iniciarAuth(async (estado) => {
