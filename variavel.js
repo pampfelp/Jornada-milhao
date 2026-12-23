@@ -3,6 +3,8 @@
 //
 // Regras (Felipe, 18/12/2026):
 // - A meta de cada mês fica no contrato e é registrada antes do mês começar.
+//   Por isso o primeiro mês da variável é o seguinte ao da data do contrato
+//   (Felipe, 23/12/2026).
 // - A apuração do mês é feita até o dia 5 do mês seguinte e a cobrança vence
 //   no dia 10 do mês seguinte. Os dois dias são padrão e editáveis por contrato.
 // - O valor apurado conta como faturamento do MÊS DE REFERÊNCIA (o mês do
@@ -49,10 +51,11 @@ export function prazosVariavel(contrato, mesRef) {
   return { apuracao: dataNoMes(seguinte, dias.apuracao), vencimento: dataNoMes(seguinte, dias.vencimento) };
 }
 
-// Meses cobertos pelo contrato, do mês da data do contrato até o fim da vigência.
+// Meses com variável: começa no mês seguinte ao da data do contrato e vai
+// por tantos meses quanto a vigência.
 export function mesesDoContrato(dataContrato, vigenciaMeses) {
   if (!dataContrato) return [];
-  const inicio = dataContrato.slice(0, 7);
+  const inicio = somarMeses(dataContrato.slice(0, 7), 1);
   const n = Number(vigenciaMeses) || 12;
   return Array.from({ length: n }, (_, i) => somarMeses(inicio, i));
 }

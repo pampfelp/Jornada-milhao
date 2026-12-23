@@ -17,15 +17,18 @@ import {
 import {
   SCALE_DIA_APURACAO_PADRAO, SCALE_DIA_VENCIMENTO_PADRAO, validarDiasVariavel, diasVariavel, somarMeses, prazosVariavel,
   mesesDoContrato, calcularVariavel, planoAjusteVariavel, planoRecebimento, faturamentoVariavelDoMes, rotuloMes, rotuloMesCurto
-} from "./variavel.js?v=20261218v";
+} from "./variavel.js?v=20261223g";
+import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=20261223g";
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223c";
+} from "./contatos.js?v=20261223g";
 
 const STATE = {
   clientes: [],
-  agendamentos: [],
+  agendamentos: [], // com o ganho já aplicado (aplicarGanhos)
+  agendamentosGravados: [], // como estão no banco
+  contratosForaDoFunil: [],
   etapasAgendamento: [],
   etapasVenda: [],
   oportunidades: [],
@@ -258,8 +261,8 @@ function diasNoMes(ano, mes) {
 function calcularStatusSla(dataEntrouEtapa, etapaCfg) {
   if (!etapaCfg || !dataEntrouEtapa) return null;
 
-  // Etapas de perda ou fechamento não têm prazo/SLA
-  if (etapaCfg.perda || etapaCfg.fechamento) return null;
+  // Etapas de perda, ganho ou fechamento não têm prazo/SLA
+  if (etapaCfg.perda || etapaCfg.ganho || etapaCfg.fechamento) return null;
 
   // Se ambos os limites estão zerados/nulos, não há SLA a ser cobrado
   if (!etapaCfg.slaVermelho && !etapaCfg.slaAmarelo) return null;
@@ -1596,6 +1599,59 @@ setInterval(renderParaChamar, 60000); // vira o dia com a tela aberta
 
 /* ══════════════ FUNIL DE AGENDAMENTO ══════════════ */
 
+// Ganho: lead com contrato ativo aparece na etapa de ganho, venha a venda do
+// Funil de Vendas ou de um contrato criado direto. É deduzido na tela
+// (ganhos.js); no banco o lead continua na etapa em que estava, guardada
+// aqui em etapaGravada.
+function aplicarGanhos() {
+  const etapaGanho = STATE.etapasAgendamento.find((e) => e.ganho);
+  if (!etapaGanho) { STATE.agendamentos = STATE.agendamentosGravados; STATE.contratosForaDoFunil = []; return; }
+  const ativos = STATE.contratos.filter((c) => statusContrato(c) !== "cancelado");
+  const { porLead, fora } = ligarContratosAosLeads(
+    ativos.map((c) => ({ id: c.id, clienteId: c.clienteId, oportunidadeId: c.oportunidadeId, data: dataContratoDe(c) })),
+    STATE.agendamentosGravados.map((a) => ({ id: a.id, clienteId: a.clienteId, criado: dataLocalDeTimestamp(a.createdAt) || "" })),
+    STATE.oportunidades
+  );
+  const porId = new Map(ativos.map((c) => [c.id, c]));
+  STATE.contratosForaDoFunil = fora.map((id) => porId.get(id));
+  STATE.agendamentos = STATE.agendamentosGravados.map((a) => porLead.has(a.id)
+    ? { ...a, etapa: etapaGanho.id, etapaGravada: a.etapa, contratosGanhos: porLead.get(a.id).map((id) => porId.get(id)) }
+    : a);
+}
+// A variável apurada é do financeiro: quem não vê essa área enxerga só o
+// valor do contrato, como na tela de Contratos.
+function faturamentoDoContrato(c, de, ate) {
+  return faturamentoNoPeriodo(c, dataContratoDe(c), de, ate, podeVer("financeiro"));
+}
+function textoValorGanho(contratos) {
+  const total = contratos.reduce((s, c) => s + faturamentoDoContrato(c, "", "").total, 0);
+  return !total && contratos.some(ehContratoScale) ? "Só variável" : fmtMoeda(total);
+}
+
+// A etapa de ganho nasce sozinha, antes da de perda, na primeira vez que
+// alguém da gestão abre o sistema. Uma etapa já criada à mão com esse nome é
+// aproveitada em vez de duplicada.
+let garantindoEtapaGanho = false;
+async function garantirEtapaGanho(doServidor) {
+  const etapas = STATE.etapasAgendamento;
+  if (garantindoEtapaGanho || !doServidor || !podeVer("config") || !etapas.length || etapas.some((e) => e.ganho)) return;
+  garantindoEtapaGanho = true;
+  try {
+    const existente = etapas.find((e) => ["ganho", "ganhos"].includes(normalizarBusca(e.nome).trim()));
+    if (existente) { await updateDoc(doc(db, "etapasAgendamentoConfig", existente.id), { ganho: true }); return; }
+    const perda = etapas.find((e) => e.perda);
+    const ordem = perda ? perda.ordem : Math.max(...etapas.map((e) => e.ordem)) + 1;
+    const batch = writeBatch(db);
+    batch.set(doc(db, "etapasAgendamentoConfig", "ganho"), {
+      nome: "Ganho", ordem, ganho: true, entraFunilVendas: false, exigeContato: false, exigeQualificacao: false, perda: false,
+      slaUnidade: "dias", slaAmarelo: 0, slaVermelho: 0
+    });
+    etapas.filter((e) => e.ordem >= ordem).forEach((e) => batch.update(doc(db, "etapasAgendamentoConfig", e.id), { ordem: e.ordem + 1 }));
+    await batch.commit();
+  } catch (err) { console.warn("[etapas] não foi possível criar a etapa de ganho:", err.message); }
+  finally { garantindoEtapaGanho = false; }
+}
+
 function renderCardAgendamento(a) {
   const etapaCfg = STATE.etapasAgendamento.find((e) => e.id === a.etapa);
   return `${renderContadorContatos(a)}
@@ -1603,10 +1659,10 @@ function renderCardAgendamento(a) {
     <div class="kcard-sub">${esc(a.telefone || "")}</div>
     <div class="kcard-foot">
       <span class="kcard-prazo">${a.data ? `${fmtData(a.data)} ${esc(a.hora || "")}` : ""}</span>
-      ${renderBadgeSla(inicioPrazo(a), etapaCfg)}
+      ${a.contratosGanhos ? `<span class="kcard-valor">${textoValorGanho(a.contratosGanhos)}</span>` : renderBadgeSla(inicioPrazo(a), etapaCfg)}
     </div>
     ${renderQuandoNoCard("agendamentos", a, etapaCfg)}
-    ${a.motivoPerda ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(a.motivoPerda)}</div>` : ""}
+    ${a.motivoPerda && !a.contratosGanhos ? `<div class="sublabel" style="margin-top:6px;">Motivo: ${esc(a.motivoPerda)}</div>` : ""}
   `;
 }
 
@@ -1615,17 +1671,39 @@ function colunasAgendamento() {
 }
 
 function renderKanbanAgendamento() {
+  aplicarGanhos();
   renderParaChamar();
   const { doPeriodo, visiveis } = filtrarCardsFunil(STATE.agendamentos, "agendamento", STATE.etapasAgendamento,
     (a) => [a.clienteNome, a.telefone, a.email, a.instagram, a.observacoes, a.motivoPerda].join(" "));
   renderKanban("kanban-agendamento", "agendamento", colunasAgendamento(), ordenarPorUltimoToque(visiveis), (a) => a.etapa, renderCardAgendamento);
   renderListaFunil("agendamento", visiveis, STATE.etapasAgendamento, (a) => a.etapa,
-    (a) => `${telefoneCopiavel(a.telefone)}${a.data ? ` · ${fmtData(a.data)} ${esc(a.hora || "")}` : ""}`);
+    (a) => `${a.contratosGanhos ? `${textoValorGanho(a.contratosGanhos)} · ` : ""}${telefoneCopiavel(a.telefone)}${a.data ? ` · ${fmtData(a.data)} ${esc(a.hora || "")}` : ""}`);
+
+  // Faturamento pela data do contrato, como no Painel (o resto da tela filtra
+  // pela criação do lead), separado entre quem veio do funil e quem não veio.
+  const { de, ate } = periodoPresetParaRange(STATE.funilPeriodoPreset.agendamento, STATE.funilPeriodoCustom.agendamento);
+  const somarContratos = (pares, chave, titulo) => {
+    const itens = pares.filter(({ c }) => passaFiltroProduto(produtoDe(c)))
+      .map((p) => ({ ...p, f: faturamentoDoContrato(p.c, de, ate) })).filter((p) => p.f.conta)
+      .sort((a, b) => dataContratoDe(b.c).localeCompare(dataContratoDe(a.c)));
+    const total = itens.reduce((s, p) => s + p.f.total, 0);
+    CACHE_LISTA_KPI[chave] = {
+      titulo, subtitulo: `${itens.length} contrato(s), ${fmtMoeda(total)}`,
+      colunas: ["Cliente", "Data do contrato", "Valor", "Origem do cliente", "Virou lead em"],
+      linhas: itens.map(({ c, a, f }) => [esc(c.clienteNome || "—"), fmtData(dataContratoDe(c)), fmtMoeda(f.total),
+        esc(STATE.clientes.find((x) => x.id === c.clienteId)?.origem || "—"), a ? fmtData(dataLocalDeTimestamp(a.createdAt)) : "—"])
+    };
+    return { n: itens.length, num: `<span class="clicavel" onclick="window.__jm.abrirListaKpi('${chave}')">${fmtMoeda(total)}</span>` };
+  };
+  const doFunil = somarContratos(STATE.agendamentos.flatMap((a) => (a.contratosGanhos || []).map((c) => ({ c, a }))), "ganhosDoFunil", "Faturamento do funil de Agendamento");
+  const deFora = somarContratos(STATE.contratosForaDoFunil.map((c) => ({ c })), "contratosForaDoFunil", "Contratos que não vieram do Agendamento");
 
   const comAgenda = doPeriodo.filter((a) => !!a.data).length;
   document.getElementById("agendamento-kpis").innerHTML = kpisFunil(doPeriodo, STATE.etapasAgendamento, [
     { tag: "Leads no período", num: String(doPeriodo.length), sub: "sem contar a busca" },
-    { tag: "Com data marcada", num: String(comAgenda), sub: "reunião já agendada" }
+    { tag: "Com data marcada", num: String(comAgenda), sub: "reunião já agendada" },
+    { tag: "Faturamento do funil", num: doFunil.num, sub: `${doFunil.n} contrato(s) no período, de leads daqui` },
+    { tag: "Fora do funil", num: deFora.num, sub: `${deFora.n} contrato(s) no período, sem lead antes` }
   ]);
 }
 wireToggleFunil("agendamento", renderKanbanAgendamento);
@@ -1670,6 +1748,15 @@ async function moverAgendamento(id, novaEtapa) {
   const ag = STATE.agendamentos.find((a) => a.id === id);
   if (!ag || ag.etapa === novaEtapa) return;
   const etapaCfg = STATE.etapasAgendamento.find((e) => e.id === novaEtapa);
+
+  // O ganho vem do contrato: não se entra nem se sai dele arrastando.
+  if (ag.contratosGanhos || (etapaCfg && etapaCfg.ganho)) {
+    mostrarErro(ag.contratosGanhos
+      ? "Este cliente tem contrato ativo, por isso fica no ganho. Ele só sai daqui se o contrato for cancelado."
+      : "O card entra no ganho sozinho quando o contrato do cliente é criado. Feche a venda no Funil de Vendas ou crie o contrato em Contratos.");
+    renderKanbanAgendamento();
+    return;
+  }
 
   if (etapaCfg && etapaCfg.perda) {
     pendingPerda = { colecao: "agendamentos", id };
@@ -1884,6 +1971,16 @@ async function transicoesAtuais(colecaoNome, card) {
 // card (fire-and-forget — o relatório não trava esperando a escrita),
 // pra próxima abertura não pagar a leitura do historico de novo.
 async function garantirTransicoes(colecaoNome, card) {
+  if (card.contratosGanhos) {
+    // O ganho existe só na tela: a migração lê e grava a etapa do banco, e a
+    // entrada no ganho (data do contrato) soma depois, só para o relatório.
+    const { contratosGanhos, etapaGravada, ...resto } = card;
+    const dados = await garantirTransicoes(colecaoNome, { ...resto, etapa: etapaGravada });
+    const primeira = contratosGanhos.map(dataContratoDe).sort()[0];
+    const ultima = Math.max(0, ...dados.transicoes.map((t) => t.em?.toMillis?.() || 0));
+    const em = Timestamp.fromMillis(Math.max(ultima, new Date(`${primeira}T12:00:00`).getTime() || 0));
+    return { etapasPassadas: [...dados.etapasPassadas, card.etapa], transicoes: [...dados.transicoes, { etapa: card.etapa, em }] };
+  }
   const dados = await transicoesAtuais(colecaoNome, card);
   if (!Array.isArray(card.transicoes)) {
     updateDoc(doc(db, colecaoNome, card.id), dados).catch((err) =>
@@ -2156,6 +2253,7 @@ function abrirDetalheAgendamento(id) {
         onMudar: (novaEtapa) => { fecharModal("modal-detalhe"); onMoveCard("agendamento", id, novaEtapa); }
       },
       campos: [
+        ...(a.contratosGanhos || []).map((c) => ["Contrato fechado", `${textoValorGanho([c])}, de ${fmtData(dataContratoDe(c))} <button type="button" class="btn-small" style="margin-left:8px;" onclick="window.__jm.abrirDetalheContrato('${c.id}')">Abrir contrato</button>`]),
         ["Origem do lead", esc((clienteDoLead && clienteDoLead.origem) || "—")],
         ["Telefone", esc(a.telefone || "—")],
         ["E-mail", esc(a.email || "—")],
@@ -4262,9 +4360,9 @@ function parcelasVariavelDe(contratoId, mesRef) {
 }
 
 function contratosDoMesVariavel(mesRef) {
-  return STATE.contratos.filter((c) => ehContratoScale(c)
-    && mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12).includes(mesRef)
-    && (statusContrato(c) !== "cancelado" || (c.scaleApuracoes || {})[mesRef]));
+  // Mês já apurado aparece sempre: o Painel soma esse valor.
+  return STATE.contratos.filter((c) => ehContratoScale(c) && ((c.scaleApuracoes || {})[mesRef]
+    || (statusContrato(c) !== "cancelado" && mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12).includes(mesRef))));
 }
 
 function linhaVariavel(c, mesRef) {
@@ -4280,7 +4378,7 @@ function linhaVariavel(c, mesRef) {
   const saldo = ap ? Math.round((devido - recebido) * 100) / 100 : null;
   let sit;
   if (!ap && !meta) sit = { cls: "inativo", txt: "Sem meta" };
-  else if (!ap && !mesEncerrado) sit = { cls: "andamento", txt: "Mês em curso" };
+  else if (!ap && !mesEncerrado) sit = { cls: "andamento", txt: mesRef > hoje.slice(0, 7) ? "Ainda não começou" : "Mês em curso" };
   else if (!ap) sit = hoje > prazos.apuracao ? { cls: "vencido", txt: "Apuração atrasada" } : { cls: "esperado", txt: `Apurar até ${fmtData(prazos.apuracao)}` };
   else if (devido === 0) sit = { cls: "inativo", txt: "Sem variável no mês" };
   else if (saldo <= 0) sit = { cls: "realizado", txt: "Pago" };
@@ -4294,8 +4392,46 @@ function linhaVariavel(c, mesRef) {
 
 const fmtPct = (n) => `${(Math.round(n * 10) / 10).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 
+// Subtelas: Financeiro (apuração e cobrança do mês) e Metas (os meses todos).
+function selecionarAbaVariavel(aba) {
+  document.querySelectorAll("#var-abas .view-toggle-btn").forEach((b) => b.classList.toggle("active", b.dataset.aba === aba));
+  document.getElementById("var-pane-financeiro").classList.toggle("hidden", aba !== "financeiro");
+  document.getElementById("var-pane-metas").classList.toggle("hidden", aba !== "metas");
+  document.getElementById("var-mes-bloco").classList.toggle("hidden", aba !== "financeiro");
+}
+document.querySelectorAll("#var-abas .view-toggle-btn").forEach((b) => b.addEventListener("click", () => selecionarAbaVariavel(b.dataset.aba)));
+
+function renderMetasVariavel() {
+  const mesAtual = hojeStr().slice(0, 7);
+  const proximo = somarMeses(mesAtual, 1);
+  const clientes = STATE.contratos.filter((c) => ehContratoScale(c) && statusContrato(c) !== "cancelado")
+    .map((c) => ({ c, metas: c.scaleMetas || {}, meses: mesesDoContrato(dataContratoDe(c), c.vigenciaMeses || 12) }))
+    .filter((l) => l.meses.length && l.meses[l.meses.length - 1] >= mesAtual)
+    .sort((a, b) => (a.c.clienteNome || "").localeCompare(b.c.clienteNome || ""));
+  const doProximo = clientes.filter((l) => l.meses.includes(proximo));
+  const comMeta = doProximo.filter((l) => l.metas[proximo] > 0);
+  const faltam = doProximo.length - comMeta.length;
+  document.getElementById("var-metas-kpis").innerHTML = `
+    <div class="kpi-card"><div class="label">Clientes JM-Scale</div><div class="value">${clientes.length}</div><div class="sub">com contrato ativo</div></div>
+    <div class="kpi-card"><div class="label">Soma das metas de ${esc(rotuloMes(proximo))}</div><div class="value">${fmtMoeda(comMeta.reduce((s, l) => s + Number(l.metas[proximo]), 0))}</div><div class="sub">${comMeta.length} de ${doProximo.length} registradas</div></div>
+    <div class="kpi-card ${faltam ? "negative" : ""}"><div class="label">Sem meta para ${esc(rotuloMes(proximo))}</div><div class="value">${faltam}</div><div class="sub">registrar até ${fmtData(ultimoDiaMes())}</div></div>
+  `;
+  document.getElementById("var-metas-lista").innerHTML = clientes.map(({ c, metas, meses }) => `<div class="card">
+    <div class="section-head">
+      <div><h2>${esc(c.clienteNome)}</h2><div class="hint">Contrato de ${fmtData(dataContratoDe(c))}, variável de ${esc(rotuloMes(meses[0]))} a ${esc(rotuloMes(meses[meses.length - 1]))}. ${meses.filter((m) => metas[m] > 0).length} de ${meses.length} metas registradas.</div></div>
+      <button class="btn-small" onclick="window.__jm.abrirModalMetasVariavel('${c.id}')">Editar metas e dias</button>
+    </div>
+    <div class="metas-grade">${meses.map((m) => {
+      const tem = metas[m] > 0;
+      const falta = !tem && m <= proximo;
+      return `<div class="meta-mes${m === mesAtual ? " atual" : ""}${falta ? " falta" : ""}"><span>${esc(rotuloMesCurto(m))}</span><strong>${tem ? fmtMoeda(metas[m]) : "Sem meta"}</strong></div>`;
+    }).join("")}</div>
+  </div>`).join("") || `<div class="card"><div class="empty">Nenhum contrato JM-Scale ativo.</div></div>`;
+}
+
 function renderVariavel() {
   if (!podeVer("financeiro")) return;
+  renderMetasVariavel();
   const mesRef = STATE.mesVariavel;
   document.getElementById("var-mes").value = mesRef;
   const linhas = contratosDoMesVariavel(mesRef).map((c) => linhaVariavel(c, mesRef))
@@ -4312,14 +4448,14 @@ function renderVariavel() {
     <div class="kpi-card"><div class="label">Variável devida</div><div class="value">${fmtMoeda(devido)}</div><div class="sub">conta como faturamento de ${esc(rotuloMes(mesRef))}</div></div>
     <div class="kpi-card positive"><div class="label">Recebido</div><div class="value">${fmtMoeda(recebido)}</div><div class="sub">entra no caixa do mês em que foi pago</div></div>
     <div class="kpi-card ${emAberto > 0 ? "negative" : ""}"><div class="label">Em aberto</div><div class="value">${fmtMoeda(emAberto)}</div><div class="sub">devido − recebido</div></div>
-    <div class="kpi-card"><div class="label">Pendências</div><div class="value">${aApurar + semMeta}</div><div class="sub">${aApurar} a apurar · ${semMeta} sem meta</div></div>
+    <div class="kpi-card"><div class="label">A apurar</div><div class="value">${aApurar}</div><div class="sub">${semMeta ? `${semMeta} sem meta, veja a aba Metas` : "mês encerrado sem apuração"}</div></div>
   `;
 
   document.getElementById("var-titulo").textContent = `Clientes JM-Scale: referência ${rotuloMes(mesRef)}`;
   document.getElementById("tabela-variavel").innerHTML = linhas.map((l) => {
     const { c } = l;
     const acoes = [];
-    if (!l.meta && !l.ap) acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMetasVariavel('${c.id}')">Cadastrar meta</button>`);
+    if (!l.meta && !l.ap) acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.selecionarAbaVariavel('metas')">Ver metas</button>`);
     if (l.meta && l.mesEncerrado) acoes.push(`<button class="btn-small${l.ap ? "" : " btn-primary"}" onclick="event.stopPropagation();window.__jm.abrirModalApuracaoVariavel('${c.id}','${mesRef}')">${l.ap ? "Corrigir apuração" : "Apurar"}</button>`);
     if (l.abertas.length) {
       acoes.push(`<button class="btn-small" onclick="event.stopPropagation();window.__jm.abrirModalMarcarPago('parcela','${l.abertas[0].id}')">Lançar recebimento</button>`);
@@ -4328,7 +4464,6 @@ function renderVariavel() {
     const venc = l.abertas.length ? l.abertas[0].vencimento : l.ap ? l.ap.vencimento : l.prazos.vencimento;
     return `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheContrato('${c.id}')">
       <td>${esc(c.clienteNome)}</td>
-      <td class="num">${l.meta ? fmtMoeda(l.meta) : "—"}</td>
       <td class="num">${l.ap ? fmtMoeda(l.ap.faturamento) : "—"}</td>
       <td class="num">${l.ap ? `${fmtPct(l.ap.atingimento)} → ${esc(String(l.ap.pct).replace(".", ","))}%` : "—"}</td>
       <td class="num">${l.ap ? fmtMoeda(l.devido) : "—"}</td>
@@ -4337,7 +4472,7 @@ function renderVariavel() {
         <div style="font-size:11px;color:var(--ink-faint);margin-top:4px;white-space:nowrap;">vence ${fmtData(venc)}</div></td>
       <td><div style="display:flex;flex-wrap:wrap;gap:4px;min-width:150px;">${acoes.join("")}</div></td>
     </tr>`;
-  }).join("") || `<tr><td colspan="8"><div class="empty">Nenhum contrato JM-Scale vigente em ${esc(rotuloMes(mesRef))}.</div></td></tr>`;
+  }).join("") || `<tr><td colspan="7"><div class="empty">Nenhum cliente JM-Scale com variável em ${esc(rotuloMes(mesRef))}. Ela começa no mês seguinte ao da data do contrato.</div></td></tr>`;
 
   const outras = STATE.parcelas.filter((p) => p.tipo === "variavel" && p.status === "esperado" && p.mesReferencia !== mesRef)
     .sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""));
@@ -4787,7 +4922,9 @@ async function calcularAnaliseFunil(cards, etapasSorted, colecaoNome) {
 
   return etapasSorted.map((e, i) => {
     const jaPassaram = jaPassaramPorEtapa[i];
-    const anterior = i > 0 ? jaPassaramPorEtapa[i - 1] : jaPassaram;
+    // Ganho compara com o total de leads; a etapa depois dele pula o ganho.
+    const iAnterior = e.ganho ? 0 : i - (etapasSorted[i - 1]?.ganho && i > 1 ? 2 : 1);
+    const anterior = i > 0 ? jaPassaramPorEtapa[iAnterior] : jaPassaram;
     const conversao = i === 0 ? (jaPassaram > 0 ? 100 : 0) : (anterior > 0 ? (jaPassaram / anterior) * 100 : 0);
     const duracoes = duracoesPorEtapa[e.id];
     const tempoMedioMs = duracoes.length ? duracoes.reduce((s, v) => s + v, 0) / duracoes.length : null;
@@ -4865,7 +5002,7 @@ function renderRelatorioFunil(containerId, linhas, colecaoNome, etapasRaw) {
         </tbody>
       </table>
     </div>
-    <p class="hint" style="margin-top:10px;">"Já passaram" conta cada card que já esteve nessa etapa em algum momento (posição atual ou pelo histórico). "Tempo médio" é a duração real de cada passagem pela etapa (não quanto tempo os cards de HOJE estão parados) — clique nos números de "Agora"/"Já passaram" pra ver quem está por trás. Como o funil é de trânsito livre (arrastar pra qualquer etapa), a conversão é aproximada — não assume ordem estritamente sequencial. ${filtro.de || filtro.ate ? "Com período ativo, a tabela considera só os cards criados nesse recorte — \"Já passaram\"/tempo médio somam o histórico inteiro desses cards, não só o que aconteceu dentro do período." : "Sem período selecionado, mostra todos os cards de sempre."}</p>
+    <p class="hint" style="margin-top:10px;">"Já passaram" conta cada card que já esteve nessa etapa em algum momento (posição atual ou pelo histórico). "Tempo médio" é a duração real de cada passagem pela etapa (não quanto tempo os cards de HOJE estão parados) — clique nos números de "Agora"/"Já passaram" pra ver quem está por trás. Como o funil é de trânsito livre (arrastar pra qualquer etapa), a conversão é aproximada — não assume ordem estritamente sequencial.${etapasRaw.some((e) => e.ganho) ? " A conversão do ganho é sobre o total de leads." : ""} ${filtro.de || filtro.ate ? "Com período ativo, a tabela considera só os cards criados nesse recorte — \"Já passaram\"/tempo médio somam o histórico inteiro desses cards, não só o que aconteceu dentro do período." : "Sem período selecionado, mostra todos os cards de sempre."}</p>
   `;
 }
 
@@ -6021,6 +6158,7 @@ document.getElementById("btn-salvar-etapa-agendamento").addEventListener("click"
   } catch (err) { mostrarErro(err.message); }
 });
 async function excluirEtapaAgendamento(id) {
+  if (STATE.etapasAgendamento.find((e) => e.id === id)?.ganho) { mostrarErro("A etapa de ganho é do sistema e não pode ser excluída. Dá para mudar o nome e a ordem."); return; }
   if (!(await confirmarAcao("Excluir esta etapa? Agendamentos nela ficarão sem coluna visível até serem movidos."))) return;
   try { await deleteDoc(doc(db, "etapasAgendamentoConfig", id)); } catch (err) { mostrarErro(err.message); }
 }
@@ -6115,8 +6253,8 @@ function fmtSla(e) {
 
 function renderConfigEtapasAgendamento() {
   document.getElementById("tabela-etapas-agendamento").innerHTML = [...STATE.etapasAgendamento].sort((a, b) => a.ordem - b.ordem).map((e) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheEtapaAgendamento('${e.id}')">
-    <td>${e.ordem}</td><td>${esc(e.nome)}</td><td>${e.entraFunilVendas ? "Sim" : "—"}</td><td>${e.exigeContato ? "Sim" : "—"}</td><td>${e.exigeQualificacao ? "Sim" : "—"}</td><td>${e.perda ? "Sim" : "—"}</td><td>${fmtSla(e)}</td>
-  </tr>`).join("") || `<tr><td colspan="7"><div class="empty">Nenhuma etapa cadastrada.</div></td></tr>`;
+    <td>${e.ordem}</td><td>${esc(e.nome)}</td><td>${e.entraFunilVendas ? "Sim" : "—"}</td><td>${e.exigeContato ? "Sim" : "—"}</td><td>${e.exigeQualificacao ? "Sim" : "—"}</td><td>${e.ganho ? "Sim" : "—"}</td><td>${e.perda ? "Sim" : "—"}</td><td>${fmtSla(e)}</td>
+  </tr>`).join("") || `<tr><td colspan="8"><div class="empty">Nenhuma etapa cadastrada.</div></td></tr>`;
 }
 function renderConfigEtapasVenda() {
   document.getElementById("tabela-etapas-venda").innerHTML = [...STATE.etapasVenda].sort((a, b) => a.ordem - b.ordem).map((e) => `<tr class="linha-clicavel" onclick="window.__jm.abrirDetalheEtapaVenda('${e.id}')">
@@ -6139,6 +6277,7 @@ function abrirDetalheEtapaAgendamento(id) {
       ["Entra automaticamente em Vendas?", e.entraFunilVendas ? "Sim" : "Não"],
       ["Exige contato (telefone/e-mail/origem/data)?", e.exigeContato ? "Sim" : "Não"],
       ["Exige dados de qualificação?", e.exigeQualificacao ? "Sim" : "Não"],
+      ["É a etapa de ganho?", e.ganho ? "Sim, o card entra sozinho quando o contrato do cliente é criado" : "Não"],
       ["É a etapa de perda?", e.perda ? "Sim" : "Não"],
       ["SLA", fmtSla(e)]
     ],
@@ -6360,11 +6499,12 @@ async function iniciarListeners() {
     STATE.etapasAgendamento = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderKanbanAgendamento();
     renderConfigEtapasAgendamento();
+    garantirEtapaGanho(!snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
     rastrearSincronizacao("etapasAgendamentoConfig", snap);
   }, (err) => mostrarErro("Erro de conexão (etapas de agendamento): " + err.message));
 
   onSnapshot(query(collection(db, "agendamentos"), orderBy("createdAt", "desc")), { includeMetadataChanges: true }, (snap) => {
-    STATE.agendamentos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    STATE.agendamentosGravados = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderKanbanAgendamento();
     rastrearSincronizacao("agendamentos", snap);
   }, (err) => mostrarErro("Erro de conexão (agendamentos): " + err.message));
@@ -6379,6 +6519,7 @@ async function iniciarListeners() {
   onSnapshot(query(collection(db, "oportunidades"), orderBy("createdAt", "desc")), { includeMetadataChanges: true }, (snap) => {
     STATE.oportunidades = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderKanbanVendas();
+    renderKanbanAgendamento(); // o ganho passa pela oportunidade
     rastrearSincronizacao("oportunidades", snap);
   }, (err) => mostrarErro("Erro de conexão (oportunidades): " + err.message));
 
@@ -6390,6 +6531,7 @@ async function iniciarListeners() {
     renderFinanceiro();
     renderVariavel();
     renderKanbanAdministrativo(); // o card administrativo filtra pelo produto do contrato
+    renderKanbanAgendamento(); // contrato novo ou cancelado muda o ganho
     rastrearSincronizacao("contratos", snap);
     atualizarStatusAssinaturas(); // só com a tela aberta e no máximo a cada 5 min
   }, (err) => mostrarErro("Erro de conexão (contratos): " + err.message));
@@ -6484,7 +6626,7 @@ async function iniciarListeners() {
 // só assim dá pra referenciá-las de dentro de innerHTML num ES module.
 window.__jm = {
   abrirModalMarcarPago, desmarcarPago, cobrarParcela,
-  abrirModalMetasVariavel, abrirModalApuracaoVariavel,
+  abrirModalMetasVariavel, abrirModalApuracaoVariavel, selecionarAbaVariavel,
   abrirDetalheCliente, abrirDetalheDespesa, abrirDetalheRecorrente, abrirDetalheContrato, abrirDetalheParcela, abrirDetalheEntrada,
   abrirDetalheEtapaAgendamento, abrirDetalheEtapaVenda, abrirDetalheEtapaAdmin,
   gerarPdfContratoExistente, enviarContratoParaAssinatura,

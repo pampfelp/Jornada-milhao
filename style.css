@@ -318,6 +318,13 @@ tbody tr.linha-clicavel{cursor:pointer;}
 .kanban-wrap-grande .kcard-sub{font-size:12.5px;}
 @media(max-width:900px){ .kanban-wrap-grande .kanban-col{min-width:240px;min-height:52vh;} }
 
+.metas-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:14px;}
+.meta-mes{background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;}
+.meta-mes span{display:block;font-size:11.5px;color:var(--ink-faint);margin-bottom:4px;}
+.meta-mes strong{font-size:13px;}
+.meta-mes.atual{border-color:var(--dourado);}
+.meta-mes.falta strong{color:var(--warn);}
+
 .funil-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-bottom:20px;}
 .funil-kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;}
 .funil-kpi .tag{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);font-weight:600;}
@@ -347,7 +354,9 @@ th[data-ordenar].ordenado.ordenado-asc::after{transform:rotate(180deg);}
   .kpi-grid{grid-template-columns:1fr 1fr;gap:10px;}
   .kpi-card{padding:12px;}
   .kpi-card .value{font-size:18px;}
-  .funil-kpis{grid-template-columns:1fr 1fr;gap:10px;}
+  .funil-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .funil-kpi{padding:14px;}
+  .funil-kpi .num{font-size:18px;}
   .card{padding:16px;}
   .row{flex-direction:column;align-items:stretch;}
   .field{min-width:0;width:100%;}

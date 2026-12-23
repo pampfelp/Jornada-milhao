@@ -214,9 +214,9 @@ const SEQUENCIA_POR_ETAPA = {
   oportunidades: { "reuniao agendada": "reuniao", "follow up": "followup", "negociacao": "negociacao" }
 };
 
-/** Etapa que pede contato? Perda, fechamento e a que passa pra Vendas, não. */
+/** Etapa que pede contato? Perda, ganho, fechamento e a que passa pra Vendas, não. */
 export function etapaPedeContato(etapaCfg) {
-  return !!etapaCfg && !etapaCfg.perda && !etapaCfg.fechamento && !etapaCfg.entraFunilVendas;
+  return !!etapaCfg && !etapaCfg.perda && !etapaCfg.ganho && !etapaCfg.fechamento && !etapaCfg.entraFunilVendas;
 }
 
 /** "cadencia", "reuniao"...; "outra" quando a etapa é nova e não tem texto. */

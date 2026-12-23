@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261223a">
+<link rel="stylesheet" href="style.css?v=20261223g">
 </head>
 <body>
 
@@ -211,17 +211,26 @@
         <h1>Variável JM-Scale</h1>
         <div class="view-desc">Remuneração variável de cada cliente JM-Scale pelo mês de referência (o mês do faturamento dele). O valor devido conta como faturamento desse mês no Painel; o que for pago conta no caixa do mês em que o dinheiro entrou.</div>
       </div>
-      <div class="top-actions">
+      <div class="top-actions" id="var-mes-bloco">
         <label for="var-mes" style="font-size:12px;color:var(--ink-faint);">Mês de referência</label>
         <input type="month" id="var-mes" class="btn">
       </div>
     </header>
+    <div class="view-toggle" id="var-abas" style="margin-bottom:18px;">
+      <button type="button" class="view-toggle-btn active" data-aba="financeiro">Financeiro</button>
+      <button type="button" class="view-toggle-btn" data-aba="metas">Metas</button>
+    </div>
+    <div id="var-pane-metas" class="hidden">
+      <div class="kpi-grid" id="var-metas-kpis"></div>
+      <div id="var-metas-lista"></div>
+    </div>
+    <div id="var-pane-financeiro">
     <div class="kpi-grid" id="var-kpis"></div>
     <div class="card">
       <h2 id="var-titulo">Clientes JM-Scale</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Cliente</th><th>Meta</th><th>Faturamento</th><th>Atingimento → faixa</th><th>Devido</th><th>Recebido</th><th>Situação</th><th></th></tr></thead>
+          <thead><tr><th>Cliente</th><th>Faturamento</th><th>Atingimento → faixa</th><th>Devido</th><th>Recebido</th><th>Situação</th><th></th></tr></thead>
           <tbody id="tabela-variavel"></tbody>
         </table>
       </div>
@@ -234,6 +243,7 @@
           <tbody id="tabela-variavel-outras"></tbody>
         </table>
       </div>
+    </div>
     </div>
   </section>
 
@@ -263,7 +273,7 @@
           <button class="btn btn-primary" id="btn-novo-agendamento">+ Novo Lead</button>
         </div>
       </div>
-      <p class="hint" style="margin-bottom:14px;">Funil comum — arraste o card livremente entre as etapas. A única automação é a etapa "Agendado": ao chegar nela, o sistema pede telefone e data/hora do agendamento, cria o evento na Google Agenda e o card já entra como novo lead no Funil de Vendas.</p>
+      <p class="hint" style="margin-bottom:14px;">Funil comum — arraste o card livremente entre as etapas. A etapa "Agendado" tem automação: ao chegar nela, o sistema pede telefone e data/hora do agendamento, cria o evento na Google Agenda e o card já entra como novo lead no Funil de Vendas. Quando o contrato do cliente é criado, o card passa sozinho para o ganho.</p>
       <div class="funil-kpis" id="agendamento-kpis"></div>
       <div class="card" id="relatorio-agendamento" style="display:none;"></div>
       <div class="row" style="margin-bottom:14px;align-items:flex-start;flex-wrap:wrap;gap:10px;">
@@ -558,7 +568,7 @@
       <div class="section-head"><h2>Etapas do <span>Funil de Agendamento</span></h2><div class="hint">"entra em Vendas" converte automaticamente em oportunidade; "perda" pede motivo ao arrastar</div></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Ordem</th><th>Nome</th><th>Entra em Vendas?</th><th>Exige contato?</th><th>Exige qualificação?</th><th>É perda?</th><th>SLA</th></tr></thead>
+          <thead><tr><th>Ordem</th><th>Nome</th><th>Entra em Vendas?</th><th>Exige contato?</th><th>Exige qualificação?</th><th>É ganho?</th><th>É perda?</th><th>SLA</th></tr></thead>
           <tbody id="tabela-etapas-agendamento"></tbody>
         </table>
       </div>
@@ -1462,7 +1472,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261223c"></script>
+<script type="module" src="app.js?v=20261223g"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o
