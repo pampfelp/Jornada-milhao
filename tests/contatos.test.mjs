@@ -47,12 +47,19 @@ assert.match(C.montarContato("reuniao", 1, r, H).variantes[0].texto, /^Fechado, 
 assert.deepEqual(C.faltaPreencher(C.montarContato("reuniao", 1, card, H).variantes[0].texto), ["[dia]", "[hora]"]);
 // Fast Start, etapa sem texto e número além do fim: caixa vazia, sem quebrar.
 assert.equal(C.montarContato("cadencia", 1, card, { ...H, jornada: false }).variantes[0].texto, "");
-assert.equal(C.montarContato("retomar", 1, card, H).variantes[0].texto, "");
+assert.equal(C.montarContato("retomar", 4, card, H).variantes[0].texto, "");
+// Etapas fora do roteiro: três contatos, dois dias entre eles.
+for (const s of ["qualificacao", "retomar", "reagendar", "followup", "negociacao"]) {
+  assert.equal(C.totalDePassos(s), 3);
+  for (let n = 1; n <= 3; n++) assert.match(C.montarContato(s, n, card, { hoje: "2027-02-01" }).variantes[0].texto, n === 1 && s === "qualificacao" ? /^Claro!/ : /João/);
+}
+assert.equal(C.proximaData("retomar", 1, "2026-12-28"), "2026-12-30");
+assert.deepEqual(C.faltaPreencher(C.montarContato("reagendar", 1, r, H).variantes[0].texto), ["[dia]", "[hora]"]);
 assert.equal(C.montarContato("outra", 4, card, H).variantes[0].canal, "whatsapp");
 assert.equal(C.montarContato("cadencia", 8, card, H).variantes[0].texto, "");
 // Último aviso só no dia 29.
 assert.match(C.montarContato("followup", 1, card, { hoje: "2026-12-29" }).variantes[0].texto, /fecha em dois dias/);
-assert.equal(C.montarContato("followup", 1, card, { hoje: "2026-12-30" }).variantes[0].texto, "");
+assert.doesNotMatch(C.montarContato("followup", 1, card, { hoje: "2026-12-30" }).variantes[0].texto, /fecha em dois dias/);
 // Sem nome.
 assert.equal(C.preencher("Oi, {nome}, tudo bem?", {}), "Oi, tudo bem?");
 assert.equal(C.preencher("{nome}, só uma pergunta", {}), "Só uma pergunta");

@@ -109,6 +109,14 @@ Juliana, equipe do Benedito, Jornada do Milhão` },
 `Claro! O Benedito entra na sua empresa por 12 meses e monta o time de vendas junto com você: ajuda a contratar, treina e acompanha a rotina, até o time vender sem depender de você.
 
 O que muda de empresa para empresa é a meta e o tamanho do time, e isso ele te mostra com os seus números. São 20 minutos. Amanhã às [hora] ou às [hora]?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, para o Benedito chegar com a conta certa, me responde uma coisa? O que mais te atrapalha hoje: vender mais, sobrar dinheiro ou achar gente boa?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Ficou faltando só escolher o horário. Qual dia desta semana fica melhor para os 20 minutos com o Benedito?` }
     ] }
   ] },
   // Reunião marcada (seção 5). Os dois primeiros seguem a data da reunião.
@@ -128,11 +136,63 @@ Para ele chegar com a conta pronta, me responde três coisas? Quanto a empresa v
 `{nome}, o Benedito está na sala te esperando. Aconteceu alguma coisa? Se precisar, eu troco: hoje no fim do dia ou amanhã cedo?` }
     ] }
   ] },
-  // Ainda sem texto aprovado: lembrete e botão funcionam, a caixa abre vazia.
-  retomar: { passos: [] },
-  reagendar: { passos: [] },
-  followup: { passos: [] },
-  negociacao: { passos: [] }
+  // Etapas fora do roteiro: textos aprovados pelo Felipe em 23/12/2026.
+  retomar: { passos: [
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Aqui é a Juliana, da equipe do Benedito. A gente tinha ficado de conversar hoje. Consigo reservar os seus 20 minutos com ele: fica melhor de manhã ou à tarde?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, ainda quer que o Benedito te mostre como ficaria o time de vendas na sua empresa? São 20 minutos por vídeo, de onde você estiver.` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Para eu organizar a agenda do Benedito: deixo um horário para você esta semana ou prefere deixar para outro momento?` }
+    ] }
+  ] },
+  reagendar: { passos: [
+    { depois: 2, dica: "Confira a agenda do Benedito antes de oferecer os horários.", variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Aqui é a Juliana, da equipe do Benedito. A conversa com ele acabou não acontecendo, e eu quero remarcar com você. Ele tem [dia] às [hora] ou às [hora]. Qual fica melhor?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, vamos remarcar os 20 minutos com o Benedito? Me diz um horário seu que eu tento encaixar.` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Se a agenda estiver apertada, pode ser no começo da manhã ou no fim do dia. Qual dos dois te ajuda mais?` }
+    ] }
+  ] },
+  followup: { passos: [
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Aqui é a Juliana, da equipe do Benedito. Depois da conversa de vocês, ficou alguma dúvida sobre a proposta que eu possa levar para ele?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, o que mais pesou para você ainda não decidir: o valor, o momento ou a forma de trabalhar?` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Quer que eu marque mais 15 minutos com o Benedito para vocês resolverem o que ficou em aberto?` }
+    ] }
+  ] },
+  negociacao: { passos: [
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Aqui é a Juliana, da equipe do Benedito. Conseguiu olhar o que vocês combinaram? Se estiver tudo certo, eu já adianto o contrato.` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, falta alguma coisa para a gente seguir com o contrato? Se for algum ponto da proposta, me fala qual que eu levo para o Benedito.` }
+    ] },
+    { depois: 2, variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Você quer seguir com a gente agora ou prefere deixar para depois? Me responde que eu organizo a agenda do Benedito.` }
+    ] }
+  ] }
 };
 
 // Só pra quem conversou e não decidiu, e só no dia 29 ("fecha em dois dias").

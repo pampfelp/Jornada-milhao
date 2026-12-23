@@ -21,7 +21,7 @@ import {
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223b";
+} from "./contatos.js?v=20261223c";
 
 const STATE = {
   clientes: [],
@@ -1417,7 +1417,7 @@ function secaoContato(colecao, id) {
   const avisos = [
     acabou ? "Os 7 contatos já foram feitos." : "",
     v.venceu ? "O texto deste contato falava das vagas de janeiro, que fecharam em 31/12. Escreva a mensagem abaixo." : "",
-    !v.venceu && !v.texto ? (jornada ? "Esta etapa ainda não tem mensagem pronta. Escreva abaixo." : "Cliente do Fast Start: o roteiro pronto é do JM-Scale. Escreva abaixo.") : "",
+    !v.venceu && !v.texto ? (jornada ? (totalDePassos(seq) ? "As mensagens prontas desta etapa já foram usadas. Escreva abaixo ou mude o cliente de etapa." : "Esta etapa ainda não tem mensagem pronta. Escreva abaixo.") : "Cliente do Fast Start: o roteiro pronto é do JM-Scale. Escreva abaixo.") : "",
     semDestino, contato.dica
   ].filter(Boolean);
 
