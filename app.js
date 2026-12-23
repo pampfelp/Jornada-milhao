@@ -22,7 +22,7 @@ import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=2026
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, situacaoDoLembrete, etapaDepoisDoContato, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223k";
+} from "./contatos.js?v=20261223m";
 
 const STATE = {
   clientes: [],

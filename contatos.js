@@ -61,7 +61,7 @@ Me dá 20 minutos para te mostrar como funciona?` }
       ] },
       { depois: 2, dica: "Se não atender, não deixe recado. Ligue uma vez só.", variantes: [
         { canal: "ligacao", ate: JANEIRO, texto:
-`Oi, {nome}, é a Juliana, da equipe do Benedito, da Jornada do Milhão. Te mandei uma mensagem ontem sobre uma proposta nova que ele separou para você. É rapidinho: ele quer montar o time de vendas da sua empresa junto com você, e são só 5 empresas em janeiro. Posso reservar 20 minutos na agenda dele? Amanhã às [hora] ou às [hora]?` }
+`Oi, {nome}, é a Juliana, da equipe do Benedito, da Jornada do Milhão. Te mandei uma mensagem esses dias sobre uma proposta nova que ele separou para você. É rapidinho: ele quer montar o time de vendas da sua empresa junto com você, e são só 5 empresas em janeiro. Posso reservar 20 minutos na agenda dele? Fica melhor [dia] às [hora] ou às [hora]?` }
       ] },
       { depois: 1, dica: "Grave o áudio com este texto, em até 40 segundos.", variantes: [
         { canal: "audio", ate: JANEIRO, texto:
