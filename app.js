@@ -431,11 +431,19 @@ let detalheAtual = null;
 // (sem isso, o detalhe errado podia "pipocar" por cima do que está aberto
 // agora, com dado de um card que não é mais o que está na tela).
 let detalheTicket = 0;
+// Ticket do detalhe em que a pessoa abriu o grupo: ele se redesenha quando as
+// atividades chegam e não pode fechar sozinho. Outro card começa recolhido.
+let grupoAberto = -1;
 function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelect, atividades, contato }) {
   document.getElementById("mdt-titulo").textContent = titulo;
-  const camposHtml = campos.map(([label, valor]) => (
+  const campoHtml = ([label, valor]) => (
     `<div class="detalhe-campo"><span class="detalhe-label">${esc(label)}</span><span class="detalhe-valor">${valor}</span></div>`
-  ));
+  );
+  // Item { titulo, resumo, conta, campos } vira um grupo recolhido, com seta.
+  const camposHtml = campos.map((c) => Array.isArray(c) ? campoHtml(c) : `<details class="detalhe-grupo" ${grupoAberto === detalheTicket ? "open" : ""}>
+    <summary><span class="detalhe-grupo-txt"><span class="detalhe-label">${esc(c.titulo)} · ${esc(c.conta)}</span><span class="detalhe-valor">${esc(c.resumo)}</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>
+    <div class="detalhe-corpo">${c.campos.map(campoHtml).join("")}</div></details>`);
   if (etapaSelect) {
     const opcoesHtml = etapaSelect.opcoes.map((o) => `<option value="${esc(o.id)}" ${o.id === etapaSelect.atual ? "selected" : ""}>${esc(o.nome)}</option>`).join("");
     camposHtml.unshift(`<div class="detalhe-campo"><span class="detalhe-label">Etapa</span><span class="detalhe-valor"><select id="mdt-etapa-select" class="etapa-rapida">${opcoesHtml}</select></span></div>`);
@@ -453,6 +461,8 @@ function abrirDetalhe({ titulo, campos, onEditar, onExcluir, cliente, etapaSelec
     </div>`;
   }
   document.getElementById("mdt-corpo").innerHTML = corpoHtml;
+  const grupo = document.querySelector("#mdt-corpo .detalhe-grupo");
+  if (grupo) grupo.addEventListener("toggle", () => { grupoAberto = grupo.open ? detalheTicket : -1; });
   detalheAtual = { onEditar, onExcluir };
   document.getElementById("mdt-btn-editar").style.display = onEditar ? "" : "none";
   document.getElementById("mdt-btn-excluir").style.display = onExcluir ? "" : "none";
@@ -1381,6 +1391,7 @@ function renderQuandoNoCard(colecao, card, etapaCfg) {
 let contatoAberto = null;
 let contatoEnviando = false;
 
+// No card fica só o resumo; o botão abre o formulário (formularioContato).
 function secaoContato(colecao, id) {
   const card = cardDoFunil(colecao, id);
   const etapaCfg = card && etapaCfgDoCard(colecao, card);
@@ -1391,6 +1402,29 @@ function secaoContato(colecao, id) {
       ligar: () => document.getElementById("mdt-ct-vendas").addEventListener("click", () => abrirDetalheOportunidade(op.id))
     } : null;
   }
+  if (!etapaPedeContato(etapaCfg)) return null;
+  const quando = quandoDoCard(colecao, card, etapaCfg);
+  return {
+    html: `<div class="contato-resumo"><div><h3>Próximo contato</h3>
+        <span class="contato-quando${quando && quando.data < hojeStr() ? " atrasado" : ""}">${esc(textoQuandoFalar(quando))}</span>
+        <span class="contato-passo">${esc(contatoDaVez({ colecao, card, etapaCfg }).rotulo)}</span></div>
+      <button type="button" class="btn btn-primary" id="mdt-ct-abrir">Fazer contato</button></div>`,
+    ligar: () => document.getElementById("mdt-ct-abrir").addEventListener("click", () => abrirFormularioContato(colecao, id))
+  };
+}
+
+function abrirFormularioContato(colecao, id) {
+  const form = formularioContato(colecao, id);
+  if (!form) return;
+  document.getElementById("mct-nome-contato").textContent = cardDoFunil(colecao, id).clienteNome;
+  document.getElementById("mct-corpo-contato").innerHTML = form.html;
+  form.ligar();
+  abrirModal("modal-contato");
+}
+
+function formularioContato(colecao, id) {
+  const card = cardDoFunil(colecao, id);
+  const etapaCfg = card && etapaCfgDoCard(colecao, card);
   if (!etapaPedeContato(etapaCfg)) return null;
 
   const seq = sequenciaDaEtapa(colecao, etapaCfg);
@@ -1426,7 +1460,6 @@ function secaoContato(colecao, id) {
 
   return {
     html: `
-      <div class="detalhe-secao-head"><h3>Próximo contato</h3><span class="contato-quando${quando && quando.data < hojeStr() ? " atrasado" : ""}">${esc(textoQuandoFalar(quando))}</span></div>
       <div class="row contato-linha">
         <div class="field"><label for="mdt-ct-data">Falar em</label><input type="date" id="mdt-ct-data" min="${hojeStr()}" value="${esc(ab.data)}"></div>
         <div class="field"><label for="mdt-ct-hora">Hora (opcional)</label><input type="time" id="mdt-ct-hora" value="${esc(ab.hora)}"></div>
@@ -1440,6 +1473,7 @@ function secaoContato(colecao, id) {
       ${v.canal === "email" ? `<div class="field"><label for="mdt-ct-assunto">Assunto</label><input type="text" id="mdt-ct-assunto" value="${esc(ab.assunto)}"></div>` : ""}
       <div class="field"><label for="mdt-ct-texto">${v.canal === "ligacao" ? "O que falar" : v.canal === "audio" ? "O que gravar" : "Texto"}</label><textarea id="mdt-ct-texto" rows="7">${esc(ab.texto)}</textarea></div>
       <div class="contato-acoes">
+        <button type="button" class="btn contato-fechar" id="mdt-ct-fechar">Fechar</button>
         ${acabou ? `<button type="button" class="btn btn-danger" id="mdt-ct-perdido">Marcar como perdido</button>` : ""}
         <button type="button" class="btn" id="mdt-ct-copiar">Copiar texto</button>
         <button type="button" class="btn btn-primary" id="mdt-ct-enviar" ${semDestino ? "disabled" : ""}>${esc(CANAIS[v.canal].botao)}</button>
@@ -1447,21 +1481,23 @@ function secaoContato(colecao, id) {
     ligar: () => {
       const el = (x) => document.getElementById("mdt-ct-" + x);
       const redesenhar = () => {
-        const s = secaoContato(colecao, id);
-        const caixa = document.getElementById("mdt-contato");
-        if (s && caixa) { caixa.innerHTML = s.html; s.ligar(); }
+        const s = formularioContato(colecao, id);
+        const caixa = document.getElementById("mct-corpo-contato");
+        if (s) { caixa.innerHTML = s.html; s.ligar(); }
       };
+      el("fechar").addEventListener("click", () => fecharModal("modal-contato"));
       el("texto").addEventListener("input", (e) => { ab.texto = e.target.value; });
       el("assunto")?.addEventListener("input", (e) => { ab.assunto = e.target.value; });
       el("data").addEventListener("input", (e) => { ab.data = e.target.value; ab.dataEditada = true; });
       el("hora").addEventListener("input", (e) => { ab.hora = e.target.value; ab.dataEditada = true; });
       el("n").addEventListener("change", (e) => { ab.n = Number(e.target.value); ab.v = ab.texto = ab.assunto = null; redesenhar(); el("n").focus(); });
       el("v")?.addEventListener("change", (e) => { ab.v = Number(e.target.value); ab.texto = ab.assunto = null; redesenhar(); el("v").focus(); });
-      el("salvar-data").addEventListener("click", () => salvarProximoContato(colecao, id, el("data").value, el("hora").value, () => abrirCardDoFunil(colecao, id)));
+      el("salvar-data").addEventListener("click", () => salvarProximoContato(colecao, id, el("data").value, el("hora").value, () => { fecharModal("modal-contato"); abrirCardDoFunil(colecao, id); }));
       el("copiar").addEventListener("click", () => navigator.clipboard.writeText(ab.texto)
         .then(() => mostrarToast("Texto copiado.")).catch(() => mostrarErro("Não foi possível copiar. Selecione o texto e copie.")));
       el("enviar").addEventListener("click", () => enviarContato(colecao, id, seq, v, email));
       el("perdido")?.addEventListener("click", () => {
+        fecharModal("modal-contato");
         fecharModal("modal-detalhe");
         const perdido = (colecao === "agendamentos" ? STATE.etapasAgendamento : STATE.etapasVenda).find((e) => e.perda);
         if (!perdido) { mostrarErro("Etapa de perda não encontrada."); return; }
@@ -1515,6 +1551,10 @@ function enviarContato(colecao, id, seq, v, email, dados = contatoAberto) {
   else if (v.canal === "audio") window.open(`https://wa.me/${tel}`, "_blank", "noopener");
   else if (v.canal === "email") window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(texto.replace(/\n/g, "\r\n"))}`;
   else if (v.canal === "instagram") navigator.clipboard.writeText(texto).catch(() => mostrarErro("Não foi possível copiar. Selecione o texto e copie."));
+
+  // Fecha já, sem esperar a gravação: o que foi digitado continua guardado e
+  // volta ao abrir de novo, se ela falhar.
+  fecharModal("modal-contato");
 
   const proxima = dataEscolhida || proximaData(seq, n, hojeStr());
   const nota = rotuloDoContato(seq, n).split(":")[0] + `: ${CANAIS[v.canal].nome}${v.nome && v.nome !== CANAIS[v.canal].nome ? ` (${v.nome})` : ""}.`;
@@ -1615,16 +1655,16 @@ function lembretesDeHoje() {
 }
 
 // O contato da vez: vai direto pro WhatsApp quando o texto está pronto; nos
-// outros casos (ligação, áudio, e-mail, falta preencher) abre o card.
+// outros casos (ligação, áudio, e-mail, falta preencher) abre o formulário.
 function contatoDaVez({ colecao, card, etapaCfg }) {
   const seq = sequenciaDaEtapa(colecao, etapaCfg);
   const n = contatosFeitos(seq, card) + 1;
-  if (seq === "cadencia" && n > totalDePassos(seq)) return { rotulo: "7 contatos feitos", botao: "Abrir card" };
+  if (seq === "cadencia" && n > totalDePassos(seq)) return { rotulo: "7 contatos feitos", botao: "Ver opções" };
   const v = montarContato(seq, n, card, { hoje: hojeStr(), jornada: produtoDe(clienteDoCard(card)) === "jornada" }).variantes[0];
   const pronto = v.canal === "whatsapp" && telefoneDoCard(card) && v.texto.trim() && !faltaPreencher(v.texto).length;
   return {
     seq, n, v, pronto: !!pronto, rotulo: rotuloDoContato(seq, n),
-    botao: pronto ? "Enviar mensagem" : { ligacao: "Ligar", audio: "Gravar áudio" }[v.canal] || "Abrir card"
+    botao: pronto ? "Enviar mensagem" : { ligacao: "Ligar", audio: "Gravar áudio" }[v.canal] || "Ver mensagem"
   };
 }
 
@@ -1635,7 +1675,7 @@ function linhaDoLembrete(i) {
   const partes = feito ? [i.etapaCfg?.nome, f?.nome] : [i.quando ? textoQuandoFalar(i.quando) : "", i.etapaCfg.nome, vez.rotulo];
   const alvo = `data-colecao="${i.colecao}" data-id="${esc(i.card.id)}"`;
   return `<div class="lemb-cli"><button type="button" class="lemb-quem" data-lemb="abrir" ${alvo} title="Abrir o card"><b>${esc(i.card.clienteNome)}</b><span class="${atrasado ? "atrasado" : ""}">${esc(partes.filter(Boolean).join(" · "))}</span></button>
-    ${feito ? `<span class="lemb-feito">Feito${f?.hora ? ` ${esc(f.hora)}` : ""}</span>` : `<button type="button" class="lemb-acao" data-lemb="${vez.pronto ? "enviar" : "abrir"}" ${alvo}>${esc(vez.botao)}</button>`}</div>`;
+    ${feito ? `<span class="lemb-feito">Feito${f?.hora ? ` ${esc(f.hora)}` : ""}</span>` : `<button type="button" class="lemb-acao" data-lemb="${vez.pronto ? "enviar" : "formulario"}" ${alvo}>${esc(vez.botao)}</button>`}</div>`;
 }
 
 function blocoDeLembretes(titulo, itens, chave, fechado) {
@@ -1706,6 +1746,7 @@ lemb("painel").addEventListener("click", (e) => {
   }
   fecharLembretes();
   abrirCardDoFunil(colecao, id);
+  if (alvo.dataset.lemb !== "abrir") abrirFormularioContato(colecao, id);
 });
 // O painel se redesenha no clique: o alvo some da página e não conta como fora.
 document.addEventListener("click", (e) => { if (e.target.isConnected && !lemb("painel").contains(e.target) && !lemb("btn").contains(e.target)) fecharLembretes(); });
@@ -1838,6 +1879,33 @@ wireToggleFunil("agendamento", renderKanbanAgendamento);
 //                         um mesmo cliente pode ter mais de um lead ao
 //                         longo do tempo com respostas diferentes.
 // Nenhuma das duas trava a etapa de perda (checada antes, abaixo).
+// Respostas da qualificação no detalhe do card: resumo numa linha e tudo ao
+// tocar na seta. São os 7 itens que a etapa pode exigir (abaixo).
+function grupoQualificacao(x) {
+  const travas = Array.isArray(x.ondeTrava) ? x.ondeTrava : [];
+  const mensal = LABEL_FATURAMENTO_MENSAL[x.faturamentoMensal], seisMeses = LABEL_FATURAMENTO[x.faturamento6meses];
+  const respondidos = [x.instagram, x.estabelecimento, x.timeComercial, mensal || seisMeses, travas.length, x.comprometimento != null, x.nivelInteresse != null].filter(Boolean).length;
+  const resumo = [
+    LABEL_ESTABELECIMENTO[x.estabelecimento], LABEL_TIME_COMERCIAL[x.timeComercial],
+    mensal ? `${mensal} por mês` : seisMeses ? `${seisMeses} em 6 meses` : "",
+    x.nivelInteresse ? `Interesse ${x.nivelInteresse}` : ""
+  ].filter(Boolean).join(" · ");
+  return {
+    titulo: "Qualificação", conta: `${respondidos} de 7 respondidos`,
+    resumo: resumo || (respondidos ? "Toque para ver as respostas" : "Nenhuma resposta ainda"),
+    campos: [
+      ["Instagram da empresa", esc(x.instagram || "—")],
+      ["Estabelecimento", esc(LABEL_ESTABELECIMENTO[x.estabelecimento] || "—")],
+      ["Time comercial", esc(LABEL_TIME_COMERCIAL[x.timeComercial] || "—")],
+      ["Faturamento por mês", esc(mensal || "—")],
+      ["Faturamento (últimos 6 meses)", esc(seisMeses || "—")],
+      ["Onde a empresa trava", travas.length ? esc(travas.join("; ")) : "—"],
+      ["Comprometimento (0 a 10)", x.comprometimento != null ? `${x.comprometimento}/10` : "—"],
+      ["Nível de interesse", esc(labelNivelInteresse(x.nivelInteresse))]
+    ]
+  };
+}
+
 function requisitosFaltantesEtapa(etapaCfg, cliente, ag) {
   const faltando = [];
   if (!etapaCfg) return faltando;
@@ -2372,14 +2440,7 @@ function abrirDetalheAgendamento(id) {
         ["Origem do lead", esc((clienteDoLead && clienteDoLead.origem) || "—")],
         ["Telefone", esc(a.telefone || "—")],
         ["E-mail", esc(a.email || "—")],
-        ["Instagram da empresa", esc(a.instagram || "—")],
-        ["Estabelecimento", esc(LABEL_ESTABELECIMENTO[a.estabelecimento] || "—")],
-        ["Time comercial", esc(LABEL_TIME_COMERCIAL[a.timeComercial] || "—")],
-        ["Faturamento por mês", esc(LABEL_FATURAMENTO_MENSAL[a.faturamentoMensal] || "—")],
-        ["Faturamento (últimos 6 meses)", esc(LABEL_FATURAMENTO[a.faturamento6meses] || "—")],
-        ["Onde a empresa trava", (Array.isArray(a.ondeTrava) && a.ondeTrava.length) ? esc(a.ondeTrava.join("; ")) : "—"],
-        ["Comprometimento (0 a 10)", a.comprometimento != null ? `${a.comprometimento}/10` : "—"],
-        ["Nível de interesse", esc(labelNivelInteresse(a.nivelInteresse))],
+        grupoQualificacao(a),
         ["Data", esc(fmtData(a.data))],
         ["Hora", esc(a.hora || "—")],
         ["Observações", esc(a.observacoes || "—")],
@@ -2617,14 +2678,7 @@ function abrirDetalheOportunidade(id) {
     campos: [
       ["Telefone", esc(o.telefone || "—")],
       ["E-mail", esc(o.email || "—")],
-      ["Instagram da empresa", esc(o.instagram || "—")],
-      ["Estabelecimento", esc(LABEL_ESTABELECIMENTO[o.estabelecimento] || "—")],
-      ["Time comercial", esc(LABEL_TIME_COMERCIAL[o.timeComercial] || "—")],
-      ["Faturamento por mês", esc(LABEL_FATURAMENTO_MENSAL[o.faturamentoMensal] || "—")],
-      ["Faturamento (últimos 6 meses)", esc(LABEL_FATURAMENTO[o.faturamento6meses] || "—")],
-      ["Onde a empresa trava", (Array.isArray(o.ondeTrava) && o.ondeTrava.length) ? esc(o.ondeTrava.join("; ")) : "—"],
-      ["Comprometimento (0 a 10)", o.comprometimento != null ? `${o.comprometimento}/10` : "—"],
-      ["Nível de interesse", esc(labelNivelInteresse(o.nivelInteresse))],
+      grupoQualificacao(o),
       ["Data do agendamento", esc(fmtData(o.data))],
       ["Hora do agendamento", esc(o.hora || "—")],
       ["Valor proposto", esc(fmtMoeda(o.valorProposto))],

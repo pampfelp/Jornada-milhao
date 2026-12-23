@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261223j">
+<link rel="stylesheet" href="style.css?v=20261223l">
 </head>
 <body>
 
@@ -684,6 +684,15 @@
     <div class="modal-actions">
       <button class="btn" data-fechar-modal="modal-detalhe">Fechar</button>
     </div>
+  </div>
+</div>
+
+<!-- ═══ MODAL: FAZER CONTATO (aberto pelo card do funil e pela aba Lembretes) ═══ -->
+<div class="modal-overlay" id="modal-contato">
+  <div class="modal-box">
+    <h2>Fazer contato</h2>
+    <p class="hint" id="mct-nome-contato" style="margin-bottom:14px;"></p>
+    <div class="form-contato" id="mct-corpo-contato"></div>
   </div>
 </div>
 
@@ -1498,7 +1507,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261223k"></script>
+<script type="module" src="app.js?v=20261223l"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o
