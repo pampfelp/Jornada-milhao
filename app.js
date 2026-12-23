@@ -21,7 +21,7 @@ import {
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223a";
+} from "./contatos.js?v=20261223b";
 
 const STATE = {
   clientes: [],
@@ -1350,6 +1350,17 @@ function abrirCardDoFunil(colecao, id) {
 function clienteDoCard(card) { return STATE.clientes.find((c) => c.id === card.clienteId); }
 function telefoneDoCard(card) { return telefoneWa(card.telefone) || telefoneWa(clienteDoCard(card)?.telefone); }
 
+// Lead saiu de Agendado (Reagendar, por exemplo) e a oportunidade ainda tem a
+// data velha: quem lembra é o card do Agendamento, até remarcar.
+function esperandoRemarcar(colecao, card, etapaCfg) {
+  if (colecao !== "oportunidades" || !card.agendamentoId || sequenciaDaEtapa(colecao, etapaCfg) !== "reuniao") return false;
+  const ag = STATE.agendamentos.find((a) => a.id === card.agendamentoId);
+  return !!ag && etapaPedeContato(etapaCfgDoCard("agendamentos", ag));
+}
+function quandoDoCard(colecao, card, etapaCfg) {
+  return esperandoRemarcar(colecao, card, etapaCfg) ? null : quandoFalar(colecao, card, etapaCfg, hojeStr());
+}
+
 function textoQuandoFalar(q) {
   const hoje = hojeStr();
   if (!q) return "Sem data marcada";
@@ -1358,7 +1369,7 @@ function textoQuandoFalar(q) {
   return (q.data === hoje ? "Hoje" : diaPorExtenso(q.data)) + hora;
 }
 function renderQuandoNoCard(colecao, card, etapaCfg) {
-  const q = quandoFalar(colecao, card, etapaCfg, hojeStr());
+  const q = quandoDoCard(colecao, card, etapaCfg);
   return q ? `<div class="sublabel kcard-falar${q.data < hojeStr() ? " atrasado" : ""}">Falar: ${esc(textoQuandoFalar(q))}</div>` : "";
 }
 
@@ -1394,7 +1405,7 @@ function secaoContato(colecao, id) {
   const v = contato.variantes[ab.v] || contato.variantes[0];
   if (ab.texto === null) { ab.texto = v.texto; ab.assunto = v.assunto; }
 
-  const quando = quandoFalar(colecao, card, etapaCfg, hojeStr());
+  const quando = quandoDoCard(colecao, card, etapaCfg);
   if (ab.data === null) { ab.data = quando ? quando.data : ""; ab.hora = quando ? quando.hora : ""; }
 
   const ultimo = Math.max(totalDePassos(seq), feitos + (acabou ? 0 : 1), ab.n);
@@ -1439,8 +1450,8 @@ function secaoContato(colecao, id) {
       };
       el("texto").addEventListener("input", (e) => { ab.texto = e.target.value; });
       el("assunto")?.addEventListener("input", (e) => { ab.assunto = e.target.value; });
-      el("data").addEventListener("input", (e) => { ab.data = e.target.value; });
-      el("hora").addEventListener("input", (e) => { ab.hora = e.target.value; });
+      el("data").addEventListener("input", (e) => { ab.data = e.target.value; ab.dataEditada = true; });
+      el("hora").addEventListener("input", (e) => { ab.hora = e.target.value; ab.dataEditada = true; });
       el("n").addEventListener("change", (e) => { ab.n = Number(e.target.value); ab.v = ab.texto = ab.assunto = null; redesenhar(); el("n").focus(); });
       el("v")?.addEventListener("change", (e) => { ab.v = Number(e.target.value); ab.texto = ab.assunto = null; redesenhar(); el("v").focus(); });
       el("salvar-data").addEventListener("click", () => salvarProximoContato(colecao, id, el("data").value, el("hora").value, () => abrirCardDoFunil(colecao, id)));
@@ -1472,6 +1483,9 @@ function enviarContato(colecao, id, seq, v, email) {
   const card = cardDoFunil(colecao, id);
   if (contatoEnviando || !card) return;
   const { n, texto, assunto } = contatoAberto;
+  // Data digitada e ainda não salva vale no lugar da automática.
+  const dataEscolhida = contatoAberto.dataEditada ? contatoAberto.data : "";
+  if (dataEscolhida && dataEscolhida < hojeStr()) { mostrarErro("Escolha uma data de hoje em diante."); return; }
   // Ligação e áudio são falados: quem fala completa na hora.
   if (v.canal !== "ligacao" && v.canal !== "audio") {
     if (!texto.trim()) { mostrarErro("Escreva a mensagem antes de enviar."); return; }
@@ -1487,11 +1501,11 @@ function enviarContato(colecao, id, seq, v, email) {
   else if (v.canal === "email") window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(texto.replace(/\n/g, "\r\n"))}`;
   else if (v.canal === "instagram") navigator.clipboard.writeText(texto).catch(() => mostrarErro("Não foi possível copiar. Selecione o texto e copie."));
 
-  const proxima = proximaData(seq, n, hojeStr());
+  const proxima = dataEscolhida || proximaData(seq, n, hojeStr());
   const nota = rotuloDoContato(seq, n).split(":")[0] + `: ${CANAIS[v.canal].nome}${v.nome && v.nome !== CANAIS[v.canal].nome ? ` (${v.nome})` : ""}.`;
   const gravacao = registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
     [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
-    proximoContatoData: proxima, proximoContatoHora: ""
+    proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? contatoAberto.hora || "" : ""
   });
   const meuTicket = detalheTicket;
   gravacao.then(() => {
@@ -1541,8 +1555,8 @@ function renderParaChamar() {
   const devidos = [], semData = [];
   [["agendamentos", STATE.agendamentos], ["oportunidades", STATE.oportunidades]].forEach(([colecao, cards]) => cards.forEach((card) => {
     const etapaCfg = etapaCfgDoCard(colecao, card);
-    if (!etapaPedeContato(etapaCfg) || card.perdida || card.fechada) return;
-    const quando = quandoFalar(colecao, card, etapaCfg, hoje);
+    if (!etapaPedeContato(etapaCfg) || card.perdida || card.fechada || esperandoRemarcar(colecao, card, etapaCfg)) return;
+    const quando = quandoDoCard(colecao, card, etapaCfg);
     const item = { colecao, card, etapaCfg, quando };
     if (!quando) semData.push(item); else if (quando.data <= hoje) devidos.push(item);
   }));
@@ -1714,7 +1728,19 @@ function atualizarContatoAgendamento(cliente) {
 // etapa. As duas metades (criar oportunidade / lançar na Agenda) são
 // independentes: uma falhar não deve impedir a outra, e os flags
 // "convertido"/"enviadoAgenda" evitam duplicar em re-execuções.
+// Reunião remarcada: a oportunidade já existe e precisa da data nova, senão a
+// confirmação e o lembrete saem com a antiga. O Code.gs (agdAplicar_) faz o
+// mesmo no autoagendamento.
+async function atualizarDataDaReuniao(agendamentoId, data, hora) {
+  const abertas = STATE.oportunidades.filter((o) => o.agendamentoId === agendamentoId && !o.perdida && !o.fechada
+    && data && (o.data !== data || (o.hora || "") !== (hora || "")));
+  try {
+    for (const o of abertas) await updateDoc(doc(db, "oportunidades", o.id), { data, hora: hora || "", updatedAt: serverTimestamp() });
+  } catch (err) { mostrarErro("A data nova não chegou no Funil de Vendas: " + err.message); }
+}
+
 async function processarAgendamentoAgendado(agendamentoId, dados) {
+  if (dados.convertido) await atualizarDataDaReuniao(agendamentoId, dados.data, dados.hora);
   if (!dados.convertido) {
     const primeiraEtapaVenda = [...STATE.etapasVenda].sort((a, b) => a.ordem - b.ordem)[0];
     if (!primeiraEtapaVenda) {
@@ -2075,6 +2101,9 @@ document.getElementById("btn-salvar-agendamento").addEventListener("click", asyn
           });
         }
         pedirProximoContato("agendamentos", pendingAgendamentoEditId, novaEtapa);
+      } else if (STATE.etapasAgendamento.find((e) => e.id === agendamentoOriginal?.etapa)?.entraFunilVendas) {
+        // Só trocou a data de um card que já está em Agendado.
+        await atualizarDataDaReuniao(pendingAgendamentoEditId, dataEditada, document.getElementById("ma-hora").value || "");
       }
       fecharModal("modal-agendamento");
       pendingAgendamentoEditId = null;
