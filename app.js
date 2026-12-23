@@ -22,7 +22,7 @@ import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=2026
 import {
   CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223g";
+} from "./contatos.js?v=20261223h";
 
 const STATE = {
   clientes: [],
@@ -1548,6 +1548,22 @@ document.getElementById("btn-salvar-proximo-contato").addEventListener("click", 
   else pendingProximoContato = { colecao, id };
 });
 
+// Card pedido pela notificação (?card=agendamentos_<id>) ou a lista do dia
+// (?chamar=1): abre assim que os dados chegarem.
+const pedidoDaNotificacao = new URLSearchParams(location.search);
+let cardAoCarregar = /^(agendamentos|oportunidades)_([A-Za-z0-9_-]+)$/.exec(pedidoDaNotificacao.get("card") || "");
+let listaAoCarregar = pedidoDaNotificacao.get("chamar") === "1";
+function abrirPedidoDaNotificacao() {
+  if (!cardAoCarregar && !listaAoCarregar) return;
+  if (!sessaoLiberada() || !podeVer("funis")) return;
+  if (cardAoCarregar && !cardDoFunil(cardAoCarregar[1], cardAoCarregar[2])) return;
+  const pedido = cardAoCarregar;
+  cardAoCarregar = null; listaAoCarregar = false;
+  history.replaceState(null, "", location.pathname);
+  document.querySelector('.sidebar a[data-view="funis"]')?.click();
+  if (pedido) abrirCardDoFunil(pedido[1], pedido[2]);
+}
+
 /* ── Lista "Para chamar hoje", no topo da tela Funis ── */
 const PARA_CHAMAR_LINHAS = 6;
 const paraChamarAberto = { hoje: false, semData: false };
@@ -1555,18 +1571,21 @@ function renderParaChamar() {
   const caixa = document.getElementById("para-chamar");
   if (!caixa) return;
   const hoje = hojeStr();
-  const devidos = [], semData = [];
+  const devidos = [], semData = [], lote = [];
   [["agendamentos", STATE.agendamentos], ["oportunidades", STATE.oportunidades]].forEach(([colecao, cards]) => cards.forEach((card) => {
     const etapaCfg = etapaCfgDoCard(colecao, card);
     if (!etapaPedeContato(etapaCfg) || card.perdida || card.fechada || esperandoRemarcar(colecao, card, etapaCfg)) return;
     const quando = quandoDoCard(colecao, card, etapaCfg);
     const item = { colecao, card, etapaCfg, quando };
-    if (!quando) semData.push(item); else if (quando.data <= hoje) devidos.push(item);
+    // loteDia: até 40 sem data por dia útil, separados às 9h pelo Code.gs.
+    if (!quando) (card.loteDia === hoje ? lote : semData).push(item); else if (quando.data <= hoje) devidos.push(item);
   }));
   const chave = (i) => i.quando.data + (i.quando.hora || "00:00");
   devidos.sort((a, b) => chave(a).localeCompare(chave(b)));
   const criado = (i) => i.card.createdAt?.toMillis?.() || 0;
   semData.sort((a, b) => criado(b) - criado(a));
+  lote.sort((a, b) => criado(b) - criado(a));
+  devidos.push(...lote);
 
   const linha = (i) => {
     const seq = sequenciaDaEtapa(i.colecao, i.etapaCfg);
@@ -1574,7 +1593,7 @@ function renderParaChamar() {
     const fim = seq === "cadencia" && n > totalDePassos(seq);
     return `<button type="button" class="chamar-linha" data-colecao="${i.colecao}" data-id="${esc(i.card.id)}">
       <span class="chamar-quem"><strong>${esc(i.card.clienteNome)}</strong><span>${esc(i.etapaCfg.nome)} · ${esc(fim ? "7 contatos feitos" : rotuloDoContato(seq, n))}</span></span>
-      <span class="chamar-quando${i.quando && i.quando.data < hoje ? " atrasado" : ""}">${esc(textoQuandoFalar(i.quando))}</span></button>`;
+      <span class="chamar-quando${i.quando && i.quando.data < hoje ? " atrasado" : ""}">${esc(!i.quando && i.card.loteDia === hoje ? "Lote de hoje" : textoQuandoFalar(i.quando))}</span></button>`;
   };
   const bloco = (lista, qual) => {
     const vis = paraChamarAberto[qual] ? lista : lista.slice(0, PARA_CHAMAR_LINHAS);
@@ -1588,6 +1607,7 @@ function renderParaChamar() {
   const badge = document.getElementById("badge-chamar");
   badge.textContent = devidos.length > 99 ? "99+" : String(devidos.length);
   badge.classList.toggle("hidden", !devidos.length);
+  abrirPedidoDaNotificacao();
 }
 document.getElementById("para-chamar").addEventListener("click", (e) => {
   const linha = e.target.closest(".chamar-linha");
@@ -6687,10 +6707,18 @@ function renderTabelaUsuarios() {
       <td>${esc(u.email || "—")}</td>
       <td>${esc(u.telefone || "—")}</td>
       <td>${esc(PAPEIS[u.papel] || u.papel || "—")}</td>
+      <td>${rotuloNotificacao(u)}</td>
       <td>${situacao}</td>
       <td>${souEu ? "" : `<button class="btn-small" onclick="event.stopPropagation();window.__jm.alternarSituacaoUsuario('${u.id}')">${suspensa ? "Reativar" : "Suspender"}</button>`}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="6"><div class="empty">Nenhuma conta cadastrada.</div></td></tr>`;
+  }).join("") || `<tr><td colspan="7"><div class="empty">Nenhuma conta cadastrada.</div></td></tr>`;
+}
+
+// Só recebe notificação quem vê Funis ou Painel Financeiro.
+function rotuloNotificacao(u) {
+  const areas = [...areasDoPapel(u.papel), ...(u.areasExtras || [])];
+  if (!areas.includes("funis") && !areas.includes("financeiro")) return "Não recebe";
+  return u.liberadoNotificacao ? "Liberada" : "Obrigatória";
 }
 
 function abrirDetalheUsuario(uid) {
@@ -6704,6 +6732,7 @@ function abrirDetalheUsuario(uid) {
       ["Telefone", esc(u.telefone || "—")],
       ["Papel", esc(PAPEIS[u.papel] || u.papel || "—")],
       ["Telas extras", esc((u.areasExtras || []).map((a) => AREAS_CONCEDIVEIS[a] || a).join(", ") || "Nenhuma")],
+      ["Notificação", rotuloNotificacao(u)],
       ["Situação", u.ativo === false ? "Suspensa" : "Ativa"],
       ["Primeiro acesso", u.precisaTrocarSenha ? "Ainda não trocou a senha temporária" : "Concluído"],
       ["Criada em", esc(fmtDataHora(u.createdAt))],
@@ -6744,6 +6773,7 @@ function abrirModalUsuario() {
   document.getElementById("mu-papel").value = "sdr";
   document.getElementById("mu-papel").disabled = false;
   renderAreasExtras("sdr", []);
+  document.getElementById("mu-notificacao").value = "obrigatoria";
   document.getElementById("mu-bloco-ativo").style.display = "none";
   document.getElementById("mu-aviso-senha").classList.remove("hidden");
   abrirModal("modal-usuario");
@@ -6765,6 +6795,7 @@ function editarUsuario(uid) {
   document.getElementById("mu-papel").value = u.papel || "sdr";
   document.getElementById("mu-aviso-senha").classList.add("hidden");
   renderAreasExtras(u.papel || "sdr", u.areasExtras || []);
+  document.getElementById("mu-notificacao").value = u.liberadoNotificacao ? "liberada" : "obrigatoria";
   document.getElementById("mu-bloco-ativo").style.display = "";
   document.getElementById("mu-ativo").value = u.ativo === false ? "nao" : "sim";
   // Bloqueio por estado, não por papel: aqui vale a regra de desabilitar com
@@ -6781,6 +6812,7 @@ document.getElementById("btn-salvar-usuario").addEventListener("click", async ()
   const telefone = document.getElementById("mu-telefone").value.trim();
   const papel = document.getElementById("mu-papel").value;
   if (!nome) { mostrarErro("Informe o nome."); return; }
+  const liberadoNotificacao = document.getElementById("mu-notificacao").value === "liberada";
 
   const btn = document.getElementById("btn-salvar-usuario");
   btn.disabled = true;
@@ -6788,7 +6820,7 @@ document.getElementById("btn-salvar-usuario").addEventListener("click", async ()
     if (pendingUsuarioId) {
       await atualizarUsuario(pendingUsuarioId, {
         nome, telefone, papel, ativo: document.getElementById("mu-ativo").value !== "nao",
-        areasExtras: lerAreasExtras(),
+        areasExtras: lerAreasExtras(), liberadoNotificacao,
       });
       mostrarToast("Conta atualizada.");
       fecharModal("modal-usuario");
@@ -6796,7 +6828,7 @@ document.getElementById("btn-salvar-usuario").addEventListener("click", async ()
     } else {
       const email = document.getElementById("mu-email").value.trim();
       if (!email) { mostrarErro("Informe o e-mail."); return; }
-      await criarUsuario({ nome, email, telefone, papel, areasExtras: lerAreasExtras() });
+      await criarUsuario({ nome, email, telefone, papel, areasExtras: lerAreasExtras(), liberadoNotificacao });
       // Mostra a senha de primeiro acesso em vez de fechar o modal: quem
       // cadastrou precisa repassar essa senha, e é aqui que ela aparece.
       document.getElementById("mu-sucesso-texto").textContent = `${nome} já pode entrar no sistema.`;
@@ -6941,8 +6973,10 @@ iniciarAuth(async (estado) => {
     papelDosListeners = assinaturaAcesso();
     iniciarListeners();
   }
-  if (podeVer("financeiro")) {
-    renderPushCobranca();
+  conferirNotificacaoObrigatoria();
+  abrirPedidoDaNotificacao();
+  if (podeVer("financeiro")) renderPushCobranca();
+  if (recebeNotificacao()) {
     registrarPushCobranca_(false).catch((err) => console.warn("[push] token não renovado:", err.message));
   }
   if (podeVer("usuarios") && !listenerUsuariosIniciado) {
@@ -7024,12 +7058,86 @@ document.getElementById("acesso-trocar-senha").addEventListener("submit", async 
 // some faz cada um deles começar a devolver erro de permissão. Recarregar é
 // mais simples e mais confiável do que desmontar doze escutas na mão.
 async function sairDoSistema() {
+  await esquecerAparelho();
   await logout().catch(() => {});
   location.reload();
 }
 document.getElementById("btn-sair").addEventListener("click", sairDoSistema);
 document.getElementById("btn-sair-troca").addEventListener("click", sairDoSistema);
 document.getElementById("btn-sair-sem-permissao").addEventListener("click", sairDoSistema);
+document.getElementById("btn-sair-notificacao").addEventListener("click", sairDoSistema);
+
+/* ── Notificação obrigatória (2026-12-23) ──
+   Como na Solar Green: quem recebe aviso (Funis ou Painel Financeiro) só usa
+   o sistema com a notificação ativada no aparelho, a não ser que o cadastro
+   diga "Liberada" (usuarios/{uid}.liberadoNotificacao). O vínculo é escutado
+   ao vivo, então liberar na tela Contas de Acesso destrava na hora. */
+const TEXTO_NOTIFICACAO = {
+  ativar: ["Para usar o sistema, ative as notificações neste aparelho. É por elas que chegam os clientes para chamar e as cobranças do dia.", "Ativar notificações"],
+  ios: ["No iPhone, as notificações só funcionam com o sistema instalado: no Safari, toque em Compartilhar, depois em Adicionar à Tela de Início, e abra pelo ícone novo.", "Conferir de novo"],
+  bloqueada: ["As notificações estão bloqueadas neste navegador. Toque no ícone ao lado do endereço do site, libere as notificações e depois toque em Já liberei.", "Já liberei"],
+  inviavel: ["Este navegador não recebe notificações. Abra o sistema no Chrome para continuar.", "Conferir de novo"]
+};
+let situacaoNotificacaoAtual = "";
+
+function recebeNotificacao() { return sessaoLiberada() && (podeVer("funis") || podeVer("financeiro")); }
+
+async function situacaoNotificacao() {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const instalado = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (ios && !instalado) return "ios";
+  if (!(await pushPossivel_())) return "inviavel";
+  if (Notification.permission === "denied") return "bloqueada";
+  return Notification.permission === "granted" ? "ativa" : "ativar";
+}
+
+async function conferirNotificacaoObrigatoria() {
+  const situacao = await situacaoNotificacao();
+  const passo = document.getElementById("acesso-notificacao");
+  const aberta = !passo.classList.contains("hidden");
+  // Lido depois da espera: a pessoa pode ter saído ou sido liberada nela.
+  if (!recebeNotificacao() || AUTH.usuario.liberadoNotificacao === true || situacao === "ativa") {
+    if (aberta) mostrarPassoAcesso(null);
+    return;
+  }
+  situacaoNotificacaoAtual = situacao;
+  const [texto, botao] = TEXTO_NOTIFICACAO[situacao];
+  document.getElementById("notif-obrig-texto").textContent = texto;
+  document.getElementById("btn-notif-obrig").textContent = botao;
+  if (!aberta) { mostrarErroAcesso("notif-obrig-erro", ""); mostrarPassoAcesso("acesso-notificacao"); }
+}
+
+document.getElementById("btn-notif-obrig").addEventListener("click", async (e) => {
+  if (situacaoNotificacaoAtual !== "ativar") { location.reload(); return; }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    // O pedido sai direto do clique: o iPhone exige.
+    const permissao = await Notification.requestPermission();
+    if (permissao === "granted") {
+      // Permissão dada e aparelho não registrado não trava: tenta de novo a cada abertura.
+      await registrarPushCobranca_(true).catch((err) => console.warn("[push] registro fica para depois:", err.message));
+      mostrarToast("Notificações ativadas neste aparelho.");
+      if (podeVer("financeiro")) renderPushCobranca();
+    } else if (permissao === "default") {
+      mostrarErroAcesso("notif-obrig-erro", "A permissão não foi dada. Toque em Ativar notificações e escolha Permitir.");
+    }
+  } catch (err) {
+    mostrarErroAcesso("notif-obrig-erro", "Não foi possível ativar as notificações: " + err.message);
+  } finally {
+    btn.disabled = false;
+    conferirNotificacaoObrigatoria();
+  }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && recebeNotificacao()) conferirNotificacaoObrigatoria(); });
+
+// Ao sair, o aparelho para de receber os avisos de quem saiu.
+async function esquecerAparelho() {
+  const salvo = lerPushLocal_();
+  try { localStorage.removeItem(CHAVE_LOCAL_PUSH); } catch (e) { /* sem storage */ }
+  if (!salvo || !salvo.id) return;
+  await Promise.race([deleteDoc(doc(db, "push_tokens", salvo.id)).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+}
 
 // As cores do badge de SLA (verde/amarelo/vermelho) dependem só do relógio
 // — sem isso, um card ficaria "verde" pra sempre até a próxima escrita no

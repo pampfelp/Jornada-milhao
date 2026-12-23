@@ -2183,22 +2183,25 @@ function fbAccessToken_(cfg) {
   return token;
 }
 
-// Aparelhos cadastrados (push_tokens) de quem tem acesso ao financeiro.
-function cobAparelhos_(token) {
+// Aparelhos cadastrados (push_tokens) de quem enxerga a área pedida:
+// "financeiro" (cobrança) ou "funis" (clientes para chamar).
+function cobAparelhos_(token, area) {
+  area = area || "financeiro";
+  var papeis = area === "funis" ? ["admin", "gerente", "sdr"] : ["admin", "gerente"];
   var podem = {};
   return cobListar_(token, "push_tokens").filter(function (t) {
     if (!t.token || !t.uid) return false;
     if (!(t.uid in podem)) {
       var u = cobLer_(token, "usuarios/" + t.uid);
-      podem[t.uid] = !!(u && u.ativo === true && (u.papel === "admin" || u.papel === "gerente" || (u.areasExtras || []).indexOf("financeiro") !== -1));
+      podem[t.uid] = !!(u && u.ativo === true && (papeis.indexOf(u.papel) !== -1 || (u.areasExtras || []).indexOf(area) !== -1));
     }
     return podem[t.uid];
   });
 }
 
-function cobEnviarPush_(cfg, msg) {
+function cobEnviarPush_(cfg, msg, area) {
   var token = fbAccessToken_(cfg);
-  var aparelhos = cobAparelhos_(token);
+  var aparelhos = cobAparelhos_(token, area);
   if (!aparelhos.length) return 0;
   var dados = {};
   Object.keys(msg).forEach(function (k) { dados[k] = String(msg[k] == null ? "" : msg[k]); });
@@ -2250,6 +2253,8 @@ function cobrancaRotina() {
   var cfg = fbConfig_();
   var token = fbAccessToken_(cfg);
   var hoje = cobHoje_();
+  // Clientes para chamar: usa este mesmo gatilho. Erro lá não para a cobrança.
+  try { chamarRotina_(cfg, token, hoje); } catch (err) { console.error("chamarRotina_: " + err); }
   var abertas = cobConsultar_(token, "parcelas", "status", "esperado");
 
   // 1. Baixa: link com pagamento confirmado.
@@ -2816,5 +2821,219 @@ function migrarPastasParaDestino() {
       pasta.moveTo(destino);
       console.log(lead.clienteNome + ": movida para " + destino.getName());
     } catch (err) { console.error(lead.clienteNome + ": " + err); }
+  });
+}
+
+// ══════════════ CLIENTES PARA CHAMAR: LOTE DO DIA E AVISOS (2026-12-23) ══════════════
+//
+// Como o supervisor de vendas da Solar Green: de segunda a sexta, às 9h, até
+// CHA_LIMITE_LOTE_ clientes sem data marcada entram na lista "Para chamar
+// hoje" (campo loteDia do card), divididos entre as etapas. Lá o limite é por
+// vendedor; aqui o lead não tem dono, então é um lote só para a equipe. Quem
+// não for chamado volta a concorrer no próximo dia útil; quem for ganha data
+// e sai da fila.
+//
+// Às 9h sai uma notificação só, com o total do dia. Contato com hora marcada
+// avisa na hora. Roda dentro da cobrancaRotina (gatilho de 15 em 15 min).
+//
+// As regras de etapa e de data repetem as do contatos.js, que o Apps Script
+// não consegue importar; tests/lote.test.mjs falha se as duas divergirem.
+
+var CHA_LIMITE_LOTE_ = 40;
+var CHA_HORA_ = 9;
+var CHA_HORA_FIM_ = 17; // rotina parada às 9h ainda monta o lote até as 17h
+
+function chaNormalizar_(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+}
+function chaPrimeiroNome_(nome) {
+  var p = String(nome || "").trim().split(/\s+/)[0] || "";
+  return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : "o cliente";
+}
+function chaSemana_(iso) { return new Date(iso + "T12:00:00Z").getUTCDay(); }
+function chaDiaSemContato_(iso) {
+  return chaSemana_(iso) === 0 || ["12-24", "12-25", "01-01"].indexOf(iso.slice(5)) !== -1;
+}
+function chaEtapaPede_(etapa) { return !!etapa && !etapa.perda && !etapa.ganho && !etapa.fechamento && !etapa.entraFunilVendas; }
+function chaEhReuniao_(colecao, etapa) { return colecao === "oportunidades" && chaNormalizar_(etapa.nome) === "reuniao agendada"; }
+
+// Quando falar com o card: { data, hora } ou null (quandoFalar do contatos.js).
+function chaQuando_(colecao, card, etapa, hoje) {
+  if (!chaEtapaPede_(etapa) || card.perdida || card.fechada) return null;
+  if (card.proximoContatoData) return { data: card.proximoContatoData, hora: card.proximoContatoHora || "" };
+  if (!chaEhReuniao_(colecao, etapa) || !card.data || card.data < hoje) return null;
+  var c = card.contatosSeq && card.contatosSeq.reuniao;
+  var feitos = c && c.ref === String(card.data || "") + " " + String(card.hora || "") ? Number(c.n) || 0 : 0;
+  if (feitos === 0) return { data: hoje, hora: "" };
+  if (feitos !== 1) return null;
+  var m = /^(\d{1,2}):(\d{2})/.exec(card.hora || "");
+  return { data: card.data, hora: m ? ("0" + Math.max(0, Number(m[1]) - 1)).slice(-2) + ":" + m[2] : "" };
+}
+
+// Itens { colecao, card, etapa, temTelefone } sem data marcada, na ordem de
+// escolha: uma rodada pega o mais antigo de cada etapa, a próxima o segundo.
+// Sem telefone vai para o fim, senão ocuparia as vagas todo dia sem dar para
+// chamar. Reunião fica fora: a data dela é a da própria reunião.
+function chaMontarLote_(itens, hoje, vagas) {
+  var escolhidos = [];
+  [true, false].forEach(function (comTelefone) {
+    var porEtapa = {};
+    itens.forEach(function (i) {
+      if (!!i.temTelefone !== comTelefone || i.card.perdida || i.card.fechada || !chaEtapaPede_(i.etapa)) return;
+      if (i.card.proximoContatoData || i.card.loteDia === hoje || chaEhReuniao_(i.colecao, i.etapa)) return;
+      var k = i.colecao + "/" + i.card.etapa;
+      (porEtapa[k] = porEtapa[k] || []).push(i);
+    });
+    function entrada(i) { return String(i.card.dataEntrouEtapa || i.card.createdAt || ""); }
+    function ordem(a, b) { return entrada(a) < entrada(b) ? -1 : entrada(a) > entrada(b) ? 1 : a.card._id < b.card._id ? -1 : 1; }
+    var grupos = Object.keys(porEtapa).map(function (k) { return porEtapa[k].sort(ordem); }).sort(function (a, b) { return ordem(a[0], b[0]); });
+    for (var rodada = 0, pegou = true; pegou && escolhidos.length < vagas; rodada++) {
+      pegou = false;
+      for (var g = 0; g < grupos.length && escolhidos.length < vagas; g++) {
+        if (grupos[g][rodada]) { escolhidos.push(grupos[g][rodada]); pegou = true; }
+      }
+    }
+  });
+  return escolhidos;
+}
+
+// Coleção inteira, de 300 em 300 (cobListar_ para na primeira página).
+function chaListar_(token, colecao) {
+  var saida = [], pagina = "";
+  do {
+    var r = cobFsPedir_(token, "get", cobFsUrl_(colecao) + "?pageSize=300" + (pagina ? "&pageToken=" + encodeURIComponent(pagina) : ""));
+    saida = saida.concat((r.json.documents || []).map(cobDoc_));
+    pagina = r.json.nextPageToken || "";
+  } while (pagina);
+  return saida;
+}
+function chaEtapas_(token) {
+  var saida = { agendamentos: {}, oportunidades: {} };
+  chaListar_(token, "etapasAgendamentoConfig").forEach(function (e) { saida.agendamentos[e._id] = e; });
+  chaListar_(token, "etapasVendaConfig").forEach(function (e) { saida.oportunidades[e._id] = e; });
+  return saida;
+}
+function chaTemTelefone_(card, cliente) {
+  return !!cobTelefone_(card.telefone) || !!(cliente && cobTelefone_(cliente.telefone));
+}
+// O lead voltou para Reagendar e a oportunidade ainda tem a data velha: quem
+// lembra é o card do Agendamento (esperandoRemarcar do app.js).
+function chaEsperandoRemarcar_(colecao, card, etapa, lead, etapas) {
+  return !!etapa && chaEhReuniao_(colecao, etapa) && !!lead && chaEtapaPede_(etapas.agendamentos[lead.etapa]);
+}
+
+// Leads que a tela mostra em Ganho: têm contrato ativo, mas no banco seguem na
+// etapa antiga. Mesma ligação do ganhos.js: o lead da oportunidade do contrato
+// ou o mais recente do cliente criado até a data do contrato.
+function chaLeadsGanhos_(contratos, leads, oportunidades) {
+  function dia(iso) { return iso ? Utilities.formatDate(new Date(iso), "America/Belem", "yyyy-MM-dd") : ""; }
+  var existe = {}, daOportunidade = {}, ganhos = {};
+  leads.forEach(function (l) { existe[l._id] = true; });
+  oportunidades.forEach(function (o) { if (o.agendamentoId) daOportunidade[o._id] = o.agendamentoId; });
+  contratos.forEach(function (c) {
+    if (c.status === "cancelado") return;
+    var id = c.oportunidadeId ? daOportunidade[c.oportunidadeId] : "";
+    if (!existe[id]) {
+      var data = c.dataContrato || String(c.dataGeracao || "").slice(0, 10);
+      var candidatos = c.clienteId ? leads.filter(function (l) { return l.clienteId === c.clienteId && dia(l.createdAt) <= data; }) : [];
+      candidatos.sort(function (a, b) { return dia(b.createdAt).localeCompare(dia(a.createdAt)); });
+      id = candidatos.length ? candidatos[0]._id : "";
+    }
+    if (id) ganhos[id] = true;
+  });
+  return ganhos;
+}
+
+function chamarRotina_(cfg, token, hoje) {
+  if (chaDiaSemContato_(hoje)) return;
+  var agora = new Date();
+  var hora = Number(Utilities.formatDate(agora, "America/Belem", "H"));
+  var props = PropertiesService.getScriptProperties();
+  if (hora >= CHA_HORA_ && hora < CHA_HORA_FIM_ && props.getProperty("CHA_ULTIMO_DIA") !== hoje) {
+    chaAbrirDia_(cfg, token, hoje);
+    props.setProperty("CHA_ULTIMO_DIA", hoje);
+  }
+  if (hora >= 7 && hora < 21) chaAvisarNaHora_(cfg, token, hoje, agora, props);
+}
+
+// Uma vez por dia: separa o lote (seg. a sex.) e manda o total. Se cair no
+// meio, a próxima rodada completa: quem já tem loteDia de hoje conta na vaga.
+function chaAbrirDia_(cfg, token, hoje) {
+  var etapas = chaEtapas_(token), leads = {}, clientes = {}, itens = [];
+  chaListar_(token, "clientes").forEach(function (c) { clientes[c._id] = c; });
+  var cards = { agendamentos: chaListar_(token, "agendamentos"), oportunidades: chaListar_(token, "oportunidades") };
+  var ganhos = chaLeadsGanhos_(chaListar_(token, "contratos"), cards.agendamentos, cards.oportunidades);
+  ["agendamentos", "oportunidades"].forEach(function (colecao) {
+    cards[colecao].forEach(function (card) {
+      if (colecao === "agendamentos") {
+        if (ganhos[card._id]) return;
+        leads[card._id] = card;
+      }
+      itens.push({ colecao: colecao, card: card, etapa: etapas[colecao][card.etapa], temTelefone: chaTemTelefone_(card, clientes[card.clienteId]) });
+    });
+  });
+  var semana = chaSemana_(hoje);
+  if (semana >= 1 && semana <= 5) {
+    var vagas = CHA_LIMITE_LOTE_ - itens.filter(function (i) { return i.card.loteDia === hoje; }).length;
+    chaMontarLote_(itens, hoje, vagas).forEach(function (i) {
+      cobGravar_(token, i.colecao + "/" + i.card._id, { loteDia: hoje });
+      i.card.loteDia = hoje;
+    });
+  }
+  var comData = 0, doLote = 0;
+  itens.forEach(function (i) {
+    if (!chaEtapaPede_(i.etapa) || i.card.perdida || i.card.fechada) return;
+    if (chaEsperandoRemarcar_(i.colecao, i.card, i.etapa, leads[i.card.agendamentoId], etapas)) return;
+    var q = chaQuando_(i.colecao, i.card, i.etapa, hoje);
+    if (q) { if (q.data <= hoje) comData++; } else if (i.card.loteDia === hoje) doLote++;
+  });
+  var total = comData + doLote;
+  if (!total) return;
+  cobEnviarPush_(cfg, {
+    titulo: total + (total === 1 ? " cliente para chamar hoje" : " clientes para chamar hoje"),
+    corpo: (comData && doLote ? comData + " com data marcada e " + doLote + " do lote do dia. " : "") + "Toque para abrir a lista com a mensagem pronta.",
+    url: COB_ERP_URL_ + "?chamar=1", tag: "chamar_" + hoje
+  }, "funis");
+}
+
+// Contato de hoje com hora marcada: avisa uma vez, na rodada mais próxima.
+function chaAvisarNaHora_(cfg, token, hoje, agora, props) {
+  var itens = [], vistos = {};
+  function juntar(colecao, campo) {
+    cobConsultar_(token, colecao, campo, hoje).forEach(function (card) {
+      if (vistos[card._id]) return;
+      vistos[card._id] = true;
+      itens.push({ colecao: colecao, card: card });
+    });
+  }
+  juntar("agendamentos", "proximoContatoData");
+  juntar("oportunidades", "proximoContatoData");
+  juntar("oportunidades", "data");
+  if (!itens.length) return;
+  var etapas = chaEtapas_(token);
+  var minutos = Number(Utilities.formatDate(agora, "America/Belem", "H")) * 60 + Number(Utilities.formatDate(agora, "America/Belem", "m"));
+  var guardado = String(props.getProperty("CHA_AVISADOS") || "").split("|");
+  var avisados = guardado[0] === hoje ? guardado.slice(1) : [];
+  itens.forEach(function (i) {
+    var etapa = etapas[i.colecao][i.card.etapa];
+    var q = chaQuando_(i.colecao, i.card, etapa, hoje);
+    if (!q || q.data !== hoje || !/^\d{2}:\d{2}/.test(q.hora)) return;
+    var falta = Number(q.hora.slice(0, 2)) * 60 + Number(q.hora.slice(3, 5)) - minutos;
+    if (falta > 10 || falta <= -60) return;
+    var chave = i.card._id + "@" + q.hora;
+    if (avisados.indexOf(chave) !== -1) return;
+    if (chaEhReuniao_(i.colecao, etapa) && i.card.agendamentoId &&
+        chaEsperandoRemarcar_(i.colecao, i.card, etapa, cobLer_(token, "agendamentos/" + i.card.agendamentoId), etapas)) return;
+    if (i.colecao === "agendamentos" && i.card.clienteId && chaLeadsGanhos_(
+      cobConsultar_(token, "contratos", "clienteId", i.card.clienteId),
+      cobConsultar_(token, "agendamentos", "clienteId", i.card.clienteId),
+      cobConsultar_(token, "oportunidades", "clienteId", i.card.clienteId))[i.card._id]) return;
+    avisados.push(chave);
+    props.setProperty("CHA_AVISADOS", [hoje].concat(avisados).join("|"));
+    cobEnviarPush_(cfg, {
+      titulo: "Falar com " + chaPrimeiroNome_(i.card.clienteNome) + " às " + q.hora,
+      corpo: etapa.nome + ". Toque para abrir a mensagem pronta.",
+      url: COB_ERP_URL_ + "?card=" + i.colecao + "_" + i.card._id, tag: "chamar_" + i.card._id
+    }, "funis");
   });
 }

@@ -68,6 +68,14 @@
       <button class="link-btn acesso-link" type="button" id="btn-sair-troca">Sair</button>
     </form>
 
+    <div id="acesso-notificacao" class="acesso-passo hidden">
+      <h2>Ative as notificações</h2>
+      <p class="hint" id="notif-obrig-texto"></p>
+      <p class="acesso-erro hidden" id="notif-obrig-erro"></p>
+      <button class="btn btn-primary acesso-btn" type="button" id="btn-notif-obrig">Ativar notificações</button>
+      <button class="link-btn acesso-link" type="button" id="btn-sair-notificacao">Sair</button>
+    </div>
+
     <div id="acesso-sem-permissao" class="acesso-passo hidden">
       <h2>Acesso não liberado</h2>
       <p class="hint" id="sem-permissao-msg">Sua conta existe, mas ainda não tem acesso liberado neste sistema. Peça para o administrador liberar.</p>
@@ -632,7 +640,7 @@
       <div class="kpi-grid" id="usuarios-kpis" style="margin-bottom:18px;"></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Nome</th><th>E-mail</th><th>Telefone</th><th>Papel</th><th>Situação</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>E-mail</th><th>Telefone</th><th>Papel</th><th title="Liberada: usa o sistema sem ativar as notificações">Notificação</th><th>Situação</th><th></th></tr></thead>
           <tbody id="tabela-usuarios"></tbody>
         </table>
       </div>
@@ -1344,6 +1352,14 @@
         <div id="mu-areas"></div>
         <p class="hint" style="margin-top:4px;">Marque para liberar a esta pessoa telas que o papel dela não traz.</p>
       </div>
+      <div class="field">
+        <label for="mu-notificacao">Notificação</label>
+        <select id="mu-notificacao">
+          <option value="obrigatoria">Obrigatória: só usa o sistema com as notificações ativadas</option>
+          <option value="liberada">Liberada: ativa se quiser</option>
+        </select>
+        <p class="hint" style="margin-top:4px;">Vale para quem vê Funis (clientes para chamar) ou Painel Financeiro (cobrança).</p>
+      </div>
       <div class="field" id="mu-bloco-ativo" style="display:none;">
         <label>Situação</label>
         <select id="mu-ativo">
@@ -1472,7 +1488,7 @@
   arquivo direto do disco (file://) para testar, veja o README.
 -->
 <script type="module" src="firebase-init.js"></script>
-<script type="module" src="app.js?v=20261223h"></script>
+<script type="module" src="app.js?v=20261223i"></script>
 <script>
   // Registra o service worker — sem isso o navegador não considera o site
   // "instalável" (ícone de instalar some do menu, e o Android não mostra o

@@ -79,7 +79,7 @@ service cloud.firestore {
       // hasOnly fecha mass assignment: sem isso, um update legítimo poderia
       // vir com campos extras não previstos junto na mesma escrita.
       function camposValidos() {
-        return request.resource.data.keys().hasOnly(['nome', 'email', 'telefone', 'papel', 'ativo', 'precisaTrocarSenha', 'createdAt', 'areasExtras'])
+        return request.resource.data.keys().hasOnly(['nome', 'email', 'telefone', 'papel', 'ativo', 'precisaTrocarSenha', 'createdAt', 'areasExtras', 'liberadoNotificacao'])
                && request.resource.data.papel in ['admin', 'gerente', 'sdr', 'colaborador', 'marketing', 'automacao']
                && request.resource.data.nome is string
                && request.resource.data.nome.size() > 0
@@ -87,6 +87,7 @@ service cloud.firestore {
                && request.resource.data.email is string
                && request.resource.data.email.size() < 200
                && request.resource.data.ativo is bool
+               && request.resource.data.get('liberadoNotificacao', false) is bool
                && (!('areasExtras' in request.resource.data)
                    || (request.resource.data.areasExtras is list
                        && !('usuarios' in request.resource.data.areasExtras)));
@@ -366,10 +367,11 @@ service cloud.firestore {
       allow delete: if fFinanceiro();
     }
 
-    // Aparelhos que recebem os lembretes de cobrança (2026-11-03). Cada um
+    // Aparelhos que recebem os lembretes de cobrança (2026-11-03) e os de
+    // clientes para chamar, de quem vê os funis (2026-12-23). Cada um
     // grava só o próprio; quem lê e manda é o Code.gs, pela conta de serviço.
     match /push_tokens/{id} {
-      allow create, update: if fFinanceiro()
+      allow create, update: if (fFinanceiro() || fFunis())
                     && request.resource.data.keys().hasOnly(['token', 'uid', 'aparelho', 'atualizadoEm'])
                     && request.resource.data.uid == request.auth.uid
                     && request.resource.data.token is string

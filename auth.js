@@ -240,14 +240,14 @@ export function assinarUsuarios(aoAtualizar, aoFalhar) {
  *
  * Sem Cloud Functions e sem Admin SDK, só o Web SDK chamado duas vezes.
  */
-export async function criarUsuario({ nome, email, telefone, papel, areasExtras = [] }) {
+export async function criarUsuario({ nome, email, telefone, papel, areasExtras = [], liberadoNotificacao = false }) {
   const nomeInstancia = "criar-usuario-" + Date.now();
   const appSecundario = initializeApp(firebaseConfig, nomeInstancia);
   const authSecundario = getAuth(appSecundario);
   try {
     const cred = await createUserWithEmailAndPassword(authSecundario, email.trim(), SENHA_PRIMEIRO_ACESSO);
     await setDoc(doc(db, "usuarios", cred.user.uid), {
-      nome, email: email.trim(), telefone: telefone || "", papel, ativo: true, areasExtras,
+      nome, email: email.trim(), telefone: telefone || "", papel, ativo: true, areasExtras, liberadoNotificacao,
       // A senha é a mesma pra todo mundo, então a troca no primeiro acesso
       // não é opcional — é ela que faz a senha compartilhada ser descartável.
       precisaTrocarSenha: true, createdAt: serverTimestamp(),
@@ -259,9 +259,10 @@ export async function criarUsuario({ nome, email, telefone, papel, areasExtras =
   }
 }
 
-export async function atualizarUsuario(uid, { nome, telefone, papel, ativo, areasExtras }) {
+export async function atualizarUsuario(uid, { nome, telefone, papel, ativo, areasExtras, liberadoNotificacao }) {
   const dados = { nome, telefone: telefone || "", papel, ativo };
   if (areasExtras) dados.areasExtras = areasExtras;
+  if (liberadoNotificacao !== undefined) dados.liberadoNotificacao = liberadoNotificacao;
   await updateDoc(doc(db, "usuarios", uid), dados);
 }
 
