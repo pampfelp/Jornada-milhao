@@ -46,7 +46,7 @@ Essas chaves (`apiKey`, `projectId` etc.) são **públicas por design** no Fireb
 
 O `Code.gs` faz 4 coisas, e só essas quatro:
 - Lista os **calendários** que a conta implantada enxerga (alimenta o seletor em Configurações).
-- Cria um **evento na Google Agenda** quando um agendamento é criado no sistema (nunca lê nem importa nada da Agenda).
+- Cria um **evento na Google Agenda** quando um agendamento é criado no sistema e muda o horário dele quando a reunião é remarcada (se o antigo já passou, cria outro). Teste em `tests/agenda.test.mjs`.
 - Converte em **PDF** o HTML do contrato (montado inteiro no `app.js` — ver abaixo) e salva no Drive.
 - Envia o **PDF do contrato pra assinatura eletrônica** via [Autentique](https://autentique.com.br) (veja 2.4).
 
@@ -407,7 +407,8 @@ app (Configurações) ou na `planilha.html`:
   sistema cria a oportunidade automaticamente (como novo lead, na 1ª etapa
   do Funil de Vendas) e o evento na Google Agenda — sem precisar de nenhum
   botão manual. Os flags `convertido`/`enviadoAgenda` evitam duplicar caso
-  o card volte a passar por essa etapa depois.
+  o card volte a passar por essa etapa depois; nesse caso o evento da Agenda
+  só ganha a data nova.
 - **"+ Novo Lead" cria um lead, não um agendamento**: o modal de criação só
   pede cliente (combobox com "+ Criar cliente" embutido), telefone,
   e-mail, nível de interesse e observações — sem pedir data/hora, porque

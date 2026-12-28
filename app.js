@@ -2009,8 +2009,39 @@ async function atualizarDataDaReuniao(agendamentoId, data, hora) {
   } catch (err) { mostrarErro("A data nova não chegou no Funil de Vendas: " + err.message); }
 }
 
+// Leva a data nova para o evento que já existe na Google Agenda (as regras
+// ficam em acaoRemarcarEventoAgenda_, no Code.gs). Em segundo plano, porque
+// demora alguns segundos. Duas remarcações seguidas do mesmo lead vão em fila,
+// com o evento que a primeira devolveu: sem isso, clicar duas vezes criaria
+// dois eventos e dois convites.
+const remarcacoesNaAgenda = new Map();
+function remarcarNaAgenda(agendamentoId, dados) {
+  const ag = STATE.agendamentos.find((a) => a.id === agendamentoId);
+  if (!ag || !ag.enviadoAgenda || !dados.data || dados.data < hojeStr()) return;
+  const enviar = async (ultimoEvento) => {
+    const eventoAtual = ultimoEvento || ag.googleEventId || null;
+    try {
+      const resp = await chamarAppsScript("remarcarEventoAgenda", {
+        calendarId: STATE.config.calendarioAgendaId || undefined, googleEventId: eventoAtual,
+        clienteNome: dados.clienteNome || ag.clienteNome, clienteEmail: dados.email || "", observacoes: dados.observacoes || "",
+        inicio: `${dados.data}T${dados.hora || "09:00"}:00`
+      });
+      if (resp.googleEventId && resp.googleEventId !== eventoAtual) {
+        await updateDoc(doc(db, "agendamentos", agendamentoId), { googleEventId: resp.googleEventId });
+      }
+      mostrarToast("Reunião atualizada na Google Agenda.");
+      return resp.googleEventId || eventoAtual;
+    } catch (err) {
+      mostrarErro("A data mudou no sistema, mas não na Google Agenda: " + err.message);
+      return eventoAtual;
+    }
+  };
+  remarcacoesNaAgenda.set(agendamentoId, (remarcacoesNaAgenda.get(agendamentoId) || Promise.resolve(null)).then(enviar));
+}
+
 async function processarAgendamentoAgendado(agendamentoId, dados) {
   if (dados.convertido) await atualizarDataDaReuniao(agendamentoId, dados.data, dados.hora);
+  if (dados.enviadoAgenda) remarcarNaAgenda(agendamentoId, dados);
   if (!dados.convertido) {
     const primeiraEtapaVenda = [...STATE.etapasVenda].sort((a, b) => a.ordem - b.ordem)[0];
     if (!primeiraEtapaVenda) {
@@ -2383,7 +2414,15 @@ document.getElementById("btn-salvar-agendamento").addEventListener("click", asyn
         pedirProximoContato("agendamentos", pendingAgendamentoEditId, novaEtapa);
       } else if (STATE.etapasAgendamento.find((e) => e.id === agendamentoOriginal?.etapa)?.entraFunilVendas) {
         // Só trocou a data de um card que já está em Agendado.
-        await atualizarDataDaReuniao(pendingAgendamentoEditId, dataEditada, document.getElementById("ma-hora").value || "");
+        // O id vem do original: num clique duplo, o outro clique pode já ter
+        // zerado pendingAgendamentoEditId.
+        const horaEditada = document.getElementById("ma-hora").value || "";
+        await atualizarDataDaReuniao(agendamentoOriginal.id, dataEditada, horaEditada);
+        if (dataEditada !== (agendamentoOriginal.data || "") || horaEditada !== (agendamentoOriginal.hora || "")) {
+          remarcarNaAgenda(agendamentoOriginal.id, {
+            clienteNome: cliente.nome, email: cliente.email || "", observacoes: document.getElementById("ma-obs").value.trim(), data: dataEditada, hora: horaEditada
+          });
+        }
       }
       fecharModal("modal-agendamento");
       pendingAgendamentoEditId = null;
@@ -2622,6 +2661,8 @@ document.getElementById("btn-salvar-oportunidade").addEventListener("click", asy
   if (!cliente) { mostrarErro("Selecione um cliente da lista, ou clique em \"+ Criar cliente\" pra cadastrar um novo."); return; }
 
   if (pendingOportunidadeEditId) {
+    const original = STATE.oportunidades.find((o) => o.id === pendingOportunidadeEditId);
+    const data = document.getElementById("mo-data").value || "", hora = document.getElementById("mo-hora").value || "";
     try {
       await updateDoc(doc(db, "oportunidades", pendingOportunidadeEditId), {
         clienteId: cliente.id, clienteNome: cliente.nome,
@@ -2629,11 +2670,13 @@ document.getElementById("btn-salvar-oportunidade").addEventListener("click", asy
         email: cliente.email || "",
         nivelInteresse: pickerNivelOportunidade.valor,
         valorProposto: parseMoeda(document.getElementById("mo-valor").value),
-        data: document.getElementById("mo-data").value || "",
-        hora: document.getElementById("mo-hora").value || "",
+        data, hora,
         observacoes: document.getElementById("mo-obs").value.trim(),
         updatedAt: serverTimestamp()
       });
+      if (original && original.agendamentoId && (data !== (original.data || "") || hora !== (original.hora || ""))) {
+        remarcarNaAgenda(original.agendamentoId, { clienteNome: cliente.nome, email: cliente.email || "", observacoes: document.getElementById("mo-obs").value.trim(), data, hora });
+      }
       fecharModal("modal-oportunidade");
       pendingOportunidadeEditId = null;
       mostrarToast("Oportunidade atualizada.");

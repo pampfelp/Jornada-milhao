@@ -13,8 +13,9 @@
  *      enxerga, pra alimentar o seletor em Configurações (pra escolher em
  *      qual Agenda os agendamentos criados no sistema são lançados).
  *   2. "criarEventoAgenda" — cria um evento novo na Agenda quando um
- *      agendamento é criado (ou reagendado) no sistema. O fluxo é sempre
- *      Firestore → Agenda. A única leitura da Agenda é a do item 8.
+ *      agendamento é criado no sistema, e "remarcarEventoAgenda" leva a
+ *      data nova pra lá. O fluxo é sempre Firestore → Agenda. A única
+ *      leitura da Agenda é a do item 8.
  *   3. "gerarContratoPDF" — recebe o HTML do contrato já pronto (montado
  *      no app.js — mesmo padrão do SolarGreen-ERP: nada de Google Docs
  *      modelo, o texto inteiro já vem com os dados substituídos), converte
@@ -43,9 +44,9 @@
  *      15 min) — LÊ as reuniões que o Calendly lança na agenda do Benedito e
  *      leva o lead pra "Agendado". Ver a seção AUTOAGENDAMENTO no fim.
  *
- * ESCOPO — na Agenda, só cria evento e só lê os do Calendly (item 8); no
- * Drive, só cria arquivo. Nenhuma ação aqui edita ou apaga evento da Agenda,
- * nem apaga arquivo do Drive.
+ * ESCOPO — na Agenda, cria evento, muda o horário do que o sistema criou e lê
+ * os do Calendly (item 8); no Drive, só cria arquivo. Nenhuma ação aqui apaga
+ * evento da Agenda nem arquivo do Drive.
  *
  * COMO USAR:
  * 1. Crie uma planilha Google Sheets em branco, só para servir de "casa"
@@ -123,6 +124,7 @@ function rotear_(body) {
     switch (body.action) {
       case "listarCalendarios": return acaoListarCalendarios_();
       case "criarEventoAgenda": return acaoCriarEventoAgenda_(body.calendarId, body.clienteNome, body.clienteEmail, body.observacoes, body.inicio, body.duracaoMinutos);
+      case "remarcarEventoAgenda": return acaoRemarcarEventoAgenda_(body);
       case "gerarContratoPDF": return acaoGerarContratoPDF_(body.html, body.clienteNome);
       case "criarPastaCliente": return acaoCriarPastaCliente_(body.agendamentoId);
       case "enviarParaAssinatura": return acaoEnviarParaAssinatura_(body.fileId, body.clienteNome, body.clienteEmail, body.nomeDocumento);
@@ -141,7 +143,7 @@ function rotear_(body) {
   }
 }
 
-// ══════════════ GOOGLE AGENDA (só criação de evento) ══════════════
+// ══════════════ GOOGLE AGENDA (criar e remarcar evento) ══════════════
 
 // Lista os calendários que a conta que implantou este Code.gs enxerga
 // (os dela + os que foram compartilhados com ela) — alimenta o seletor de
@@ -154,8 +156,8 @@ function acaoListarCalendarios_() {
   return { ok: true, calendarios: calendarios };
 }
 
-// Cria um evento novo na Agenda quando um agendamento é criado (ou
-// reagendado, depois de um no-show) no sistema — o fluxo é sempre
+// Cria um evento novo na Agenda quando um agendamento é criado no sistema
+// (remarcação: acaoRemarcarEventoAgenda_, abaixo) — o fluxo é sempre
 // Firestore → Agenda, nunca o contrário. "calendarId" vem do calendário
 // escolhido em Configurações (guardado no Firestore); se não vier, cai
 // pra Script Property AGENDA_CALENDAR_ID e, por último, pro calendário
@@ -171,6 +173,7 @@ function acaoListarCalendarios_() {
 // Se "clienteEmail" vier preenchido, ele é adicionado como convidado e o
 // Calendar dispara o convite por e-mail nativo dele (mesmo convite que
 // aparece pra qualquer evento com convidado).
+var AGENDA_TITULO_ = "Reunião Consultoria Jornada do Milhão com ";
 function acaoCriarEventoAgenda_(calendarId, clienteNome, clienteEmail, observacoes, inicio, duracaoMinutos) {
   if (!clienteNome || !inicio) return { ok: false, erro: "Parâmetros clienteNome/inicio são obrigatórios." };
   var calendario = CalendarApp.getCalendarById(calendarId || obterCalendarId_());
@@ -180,7 +183,7 @@ function acaoCriarEventoAgenda_(calendarId, clienteNome, clienteEmail, observaco
   var duracao = duracaoMinutos || 60;
   var dataFim = new Date(dataInicio.getTime() + duracao * 60000);
 
-  var titulo = "Reunião Consultoria Jornada do Milhão com " + clienteNome;
+  var titulo = AGENDA_TITULO_ + clienteNome;
   var descricao = "Reunião Consultoria " + clienteNome + " com Benedito Viegas - Jornada do Milhão";
   if (observacoes) descricao += "\n\n" + observacoes;
 
@@ -189,6 +192,37 @@ function acaoCriarEventoAgenda_(calendarId, clienteNome, clienteEmail, observaco
 
   var evento = calendario.createEvent(titulo, dataInicio, dataFim, opcoes);
   return { ok: true, googleEventId: evento.getId(), url: evento.getHtmlLink ? evento.getHtmlLink() : "" };
+}
+
+// A reunião mudou de data no sistema. Evento que ainda vai acontecer muda de
+// horário, sem criar outro. Se o antigo já passou (a pessoa faltou) ou foi
+// apagado, cria um novo, que manda convite, e o antigo fica como registro.
+// Pode ser chamada de novo com a mesma data: não duplica.
+function acaoRemarcarEventoAgenda_(p) {
+  if (!p.inicio) return { ok: false, erro: "Falta a data nova." };
+  var evento = agendaEventoFuturo_(p.calendarId, p.googleEventId);
+  if (!evento) return acaoCriarEventoAgenda_(p.calendarId, p.clienteNome, p.clienteEmail, p.observacoes, p.inicio);
+  // O Calendly não fica sabendo de mudança feita na Agenda: continuaria
+  // avisando o cliente do horário antigo.
+  if (/calendly\.com/i.test(evento.getDescription() || "") && evento.getTitle().indexOf(AGENDA_TITULO_) !== 0) {
+    return { ok: false, erro: "esta reunião foi marcada pelo Calendly. Remarque pelo link que está no evento, para o cliente ser avisado" };
+  }
+  var inicio = new Date(p.inicio);
+  var duracao = evento.getEndTime().getTime() - evento.getStartTime().getTime();
+  if (evento.getStartTime().getTime() !== inicio.getTime()) evento.setTime(inicio, new Date(inicio.getTime() + duracao));
+  return { ok: true, googleEventId: evento.getId(), movido: true };
+}
+
+// O evento, se ele existe e ainda não terminou. getEventById também devolve
+// evento apagado, por isso a segunda busca, pelo horário.
+function agendaEventoFuturo_(calendarId, eventoId) {
+  if (!eventoId) return null;
+  var cal = CalendarApp.getCalendarById(calendarId || obterCalendarId_());
+  if (!cal) return null;
+  var ev = cal.getEventById(eventoId);
+  if (!ev || ev.getEndTime().getTime() < Date.now()) return null;
+  var vivo = cal.getEvents(ev.getStartTime(), ev.getEndTime()).some(function (x) { return x.getId() === ev.getId(); });
+  return vivo ? ev : null;
 }
 
 function obterCalendarId_() {
