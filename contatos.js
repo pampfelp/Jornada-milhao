@@ -165,6 +165,30 @@ Para ele chegar com a conta pronta, me responde três coisas? Quanto a empresa v
 `Oi, {nome}! Se a agenda estiver apertada, pode ser no começo da manhã ou no fim do dia. Qual dos dois te ajuda mais?` }
     ] }
   ] },
+  // Quem tinha reunião em 24/12 e não foi. Textos aprovados pelo Felipe em
+  // 28/12/2026; valem até 31/12 (sequenciaDoCard).
+  reagendarNatal: { passos: [
+    { depois: 1, dica: "Confira a agenda do Benedito antes de oferecer os horários.", variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Aqui é a Juliana, da equipe do Benedito. A sua conversa com ele ficou marcada para o dia 24, véspera de Natal, e eu sei que essa data complica para todo mundo.
+
+Quero remarcar antes de ele fechar a lista das 5 empresas de janeiro, nesta quinta, dia 31. São os mesmos 20 minutos, por vídeo.
+
+Ele tem [dia] às [hora] ou às [hora]. Qual fica melhor para você?` }
+    ] },
+    { depois: 1, variantes: [
+      { canal: "ligacao", texto:
+`Oi, {nome}, é a Juliana, da equipe do Benedito. Estou te ligando para remarcar a conversa do dia 24, que caiu bem na véspera de Natal. São 20 minutos por vídeo, de onde você estiver. Fica melhor [dia] às [hora] ou às [hora]?` }
+    ] },
+    { depois: 1, dica: "Este texto é para o dia 30: ele diz que a lista fecha amanhã.", variantes: [
+      { canal: "whatsapp", texto:
+`{nome}, o Benedito fecha a lista de janeiro amanhã e a sua conversa com ele ainda não aconteceu. Consigo te encaixar [dia] às [hora]. Posso reservar?` }
+    ] },
+    { depois: 4, dica: "Este texto é para o dia 31, de manhã.", variantes: [
+      { canal: "whatsapp", texto:
+`Oi, {nome}! Hoje é o último dia da lista de janeiro. Você consegue 20 minutos às [hora] ou prefere que eu te chame depois do Ano Novo?` }
+    ] }
+  ] },
   followup: { passos: [
     { depois: 2, variantes: [
       { canal: "whatsapp", texto:
@@ -225,6 +249,25 @@ export function sequenciaDaEtapa(colecao, etapaCfg) {
 }
 
 /**
+ * A sequência deste card hoje: a da etapa, menos para quem está em Reagendar
+ * com a reunião de 24/12, que até 31/12 tem textos próprios.
+ */
+export function sequenciaDoCard(colecao, card, etapaCfg, hoje) {
+  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  return seq === "reagendar" && card.data === "2026-12-24" && hoje <= JANEIRO ? "reagendarNatal" : seq;
+}
+
+/** Onde a contagem fica em contatosSeq: as duas de Reagendar dividem a mesma. */
+export function chaveDaContagem(seq) { return seq === "reagendarNatal" ? "reagendar" : seq; }
+
+// No dia 31, mensagem atrasada usa o texto do último dia: os outros falam em
+// "nesta quinta" e "amanhã".
+function passoDe(seq, n, hoje) {
+  const passos = SEQUENCIAS[seq] ? SEQUENCIAS[seq].passos : [];
+  return passos[seq === "reagendarNatal" && hoje === JANEIRO && (n === 1 || n === 3) ? 3 : n - 1];
+}
+
+/**
  * Para onde o lead vai ao receber um contato: de Novo Lead para Tentativa de
  * Contato, a etapa seguinte da mesma cadência (a contagem dos 7 continua).
  * null = fica onde está.
@@ -247,7 +290,7 @@ export function referenciaDaSequencia(seq, card) {
 }
 
 export function contatosFeitos(seq, card) {
-  const c = card.contatosSeq && card.contatosSeq[seq];
+  const c = card.contatosSeq && card.contatosSeq[chaveDaContagem(seq)];
   return c && c.ref === referenciaDaSequencia(seq, card) ? Number(c.n) || 0 : 0;
 }
 
@@ -289,7 +332,7 @@ export function faltaPreencher(texto) {
  * JM-Scale.
  */
 export function montarContato(seq, n, card, { hoje, jornada = true }) {
-  const passo = SEQUENCIAS[seq] && SEQUENCIAS[seq].passos[n - 1];
+  const passo = passoDe(seq, n, hoje);
   let variantes = passo && jornada ? passo.variantes : [];
   if (jornada && hoje === ULTIMO_AVISO.dia && ULTIMO_AVISO.sequencias.includes(seq)) variantes = [ULTIMO_AVISO.variante, ...variantes];
   if (!variantes.length) variantes = [{ canal: "whatsapp", texto: "" }];
@@ -330,11 +373,13 @@ export function somarDias(iso, dias) {
 /** Data sugerida depois do contato n; "" quando a sequência acabou. */
 export function proximaData(seq, n, hoje) {
   if (seq === "reuniao") return "";
-  const passo = SEQUENCIAS[seq] && SEQUENCIAS[seq].passos[n - 1];
+  const passo = passoDe(seq, n, hoje);
   if (!passo) return seq === "cadencia" ? "" : somarDias(hoje, 2);
   if (passo.depois === null) return "";
   // O encerramento cabe no mesmo dia 31/12, à tarde (calendário do roteiro).
   if (seq === "cadencia" && n === 6 && hoje === JANEIRO) return hoje;
+  // O terceiro fala "amanhã" do dia 31: antes do dia 30 ele não sai.
+  if (seq === "reagendarNatal" && n === 2 && hoje < "2026-12-30") return "2026-12-30";
   return somarDias(hoje, passo.depois);
 }
 

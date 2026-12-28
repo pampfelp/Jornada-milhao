@@ -20,9 +20,9 @@ import {
 } from "./variavel.js?v=20261223g";
 import { ligarContratosAosLeads, faturamentoNoPeriodo } from "./ganhos.js?v=20261223g";
 import {
-  CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
+  CANAIS, SEQUENCIAS, etapaPedeContato, sequenciaDaEtapa, sequenciaDoCard, chaveDaContagem, contatosFeitos, totalDePassos, referenciaDaSequencia, montarContato,
   rotuloDoContato, faltaPreencher, proximaData, quandoFalar, situacaoDoLembrete, etapaDepoisDoContato, somarDias, diaPorExtenso, telefoneWa
-} from "./contatos.js?v=20261223m";
+} from "./contatos.js?v=20261228b";
 
 const STATE = {
   clientes: [],
@@ -1427,7 +1427,7 @@ function formularioContato(colecao, id) {
   const etapaCfg = card && etapaCfgDoCard(colecao, card);
   if (!etapaPedeContato(etapaCfg)) return null;
 
-  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  const seq = sequenciaDoCard(colecao, card, etapaCfg, hojeStr());
   const feitos = contatosFeitos(seq, card);
   const acabou = seq === "cadencia" && feitos >= totalDePassos(seq);
   if (!contatoAberto || contatoAberto.ticket !== detalheTicket) {
@@ -1564,7 +1564,7 @@ function enviarContato(colecao, id, seq, v, email, dados = contatoAberto) {
   const gravacao = (async () => {
     const mudanca = destino ? { etapa: destino.id, dataEntrouEtapa: serverTimestamp(), ...(await proximaTransicao(colecao, card, destino.id)) } : {};
     await registrarAtividade(colecao, id, v.canal === "ligacao" ? "Ligação" : "Tentativa de Contato", nota, {
-      [`contatosSeq.${seq}`]: { n, ref: referenciaDaSequencia(seq, card) },
+      [`contatosSeq.${chaveDaContagem(seq)}`]: { n, ref: referenciaDaSequencia(seq, card) },
       proximoContatoData: proxima, proximoContatoHora: dataEscolhida ? dados.hora || "" : "",
       lembreteFeito: carimboDeFeito(), ...mudanca
     });
@@ -1657,7 +1657,7 @@ function lembretesDeHoje() {
 // O contato da vez: vai direto pro WhatsApp quando o texto está pronto; nos
 // outros casos (ligação, áudio, e-mail, falta preencher) abre o formulário.
 function contatoDaVez({ colecao, card, etapaCfg }) {
-  const seq = sequenciaDaEtapa(colecao, etapaCfg);
+  const seq = sequenciaDoCard(colecao, card, etapaCfg, hojeStr());
   const n = contatosFeitos(seq, card) + 1;
   if (seq === "cadencia" && n > totalDePassos(seq)) return { rotulo: "7 contatos feitos", botao: "Ver opções" };
   const v = montarContato(seq, n, card, { hoje: hojeStr(), jornada: produtoDe(clienteDoCard(card)) === "jornada" }).variantes[0];

@@ -55,6 +55,21 @@ for (const s of ["qualificacao", "retomar", "reagendar", "followup", "negociacao
 }
 assert.equal(C.proximaData("retomar", 1, "2026-12-28"), "2026-12-30");
 assert.deepEqual(C.faltaPreencher(C.montarContato("reagendar", 1, r, H).variantes[0].texto), ["[dia]", "[hora]"]);
+// Quem faltou à reunião de 24/12: textos próprios até 31/12, só em Reagendar e
+// só enquanto a data é essa. A contagem é a mesma de Reagendar.
+const ra = { nome: "Reagendar" }, faltou = { clienteNome: "JOÃO", etapa: "ra", dataEntrouEtapa: ts(9), data: "2026-12-24", contatosSeq: { reagendar: { n: 1, ref: "ra 9" } } };
+const seqEm = (hoje, x = {}, e = ra) => C.sequenciaDoCard("agendamentos", { ...faltou, ...x }, e, hoje);
+assert.deepEqual([seqEm("2026-12-28"), seqEm("2026-12-31"), seqEm("2027-01-01"), seqEm("2026-12-28", { data: "2026-12-30" }), seqEm("2026-12-28", {}, novo)], ["reagendarNatal", "reagendarNatal", "reagendar", "reagendar", "cadencia"]);
+assert.equal(C.contatosFeitos("reagendarNatal", faltou), 1);
+assert.equal(C.totalDePassos("reagendarNatal"), 4);
+const natal = (n, hoje) => C.montarContato("reagendarNatal", n, faltou, { hoje }).variantes[0];
+assert.match(natal(1, "2026-12-28").texto, /^Oi, João! .*nesta quinta, dia 31/s);
+assert.equal(natal(2, "2026-12-29").canal, "ligacao");
+assert.match(natal(3, "2026-12-30").texto, /janeiro amanhã/);
+for (const n of [1, 3, 4]) assert.match(natal(n, "2026-12-31").texto, /Hoje é o último dia/);
+assert.equal(natal(2, "2026-12-31").canal, "ligacao");
+assert.deepEqual([[1, "28"], [2, "28"], [2, "29"], [2, "30"], [3, "30"], [3, "31"], [4, "31"]].map(([n, d]) => C.proximaData("reagendarNatal", n, "2026-12-" + d)),
+  ["2026-12-29", "2026-12-30", "2026-12-30", "2026-12-31", "2026-12-31", "2027-01-04", "2027-01-04"]);
 assert.equal(C.montarContato("outra", 4, card, H).variantes[0].canal, "whatsapp");
 assert.equal(C.montarContato("cadencia", 8, card, H).variantes[0].texto, "");
 // Último aviso só no dia 29.

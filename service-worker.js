@@ -1,4 +1,4 @@
-const CACHE_NAME = "jm-v17";
+const CACHE_NAME = "jm-v18";
 const CORE_ASSETS = [
   "./",
   "./index.html",
